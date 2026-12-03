@@ -21,10 +21,12 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/proto"
 )
 
 // EventCallback is implemented in Kotlin and invoked by Go on protocol events.
@@ -223,19 +225,104 @@ func SendCommand(commandBytes []byte) ([]byte, error) {
 			return nil, err
 		}
 		// Mimic desktop/web presence: do not spam available while backgrounded
-		resp, err := cli.SendMessage(ctx, jid, nil) // Protobuf Message constructed in production build
+		msg := &waE2E.Message{Conversation: proto.String(cmd.Text)}
+		resp, err := cli.SendMessage(ctx, jid, msg)
 		if err != nil {
 			return nil, err
 		}
 		return json.Marshal(map[string]any{"serverId": resp.ID, "clientMsgId": cmd.ClientMsgID})
+
+	case "GET_CONTACTS":
+		list := collectContacts(ctx, cli)
+		emit("CONTACTS_SYNC", map[string]any{"contacts": list})
+		return json.Marshal(map[string]any{"contacts": list})
 	}
 	return []byte(`{"ok":true}`), nil
 }
 
+func extractMessageText(msg *waE2E.Message) string {
+	if msg == nil {
+		return ""
+	}
+	if txt := msg.GetConversation(); txt != "" {
+		return txt
+	}
+	if ext := msg.GetExtendedTextMessage(); ext != nil && ext.GetText() != "" {
+		return ext.GetText()
+	}
+	if img := msg.GetImageMessage(); img != nil {
+		if img.GetCaption() != "" {
+			return img.GetCaption()
+		}
+		return "[Photo]"
+	}
+	if vid := msg.GetVideoMessage(); vid != nil {
+		if vid.GetCaption() != "" {
+			return vid.GetCaption()
+		}
+		return "[Video]"
+	}
+	if doc := msg.GetDocumentMessage(); doc != nil {
+		if doc.GetCaption() != "" {
+			return doc.GetCaption()
+		}
+		return "[Document]"
+	}
+	if msg.GetAudioMessage() != nil {
+		return "[Voice message]"
+	}
+	if msg.GetStickerMessage() != nil {
+		return "[Sticker]"
+	}
+	return ""
+}
+
+func collectContacts(ctx context.Context, cli *whatsmeow.Client) []map[string]any {
+	all, err := cli.Store.Contacts.GetAllContacts(ctx)
+	if err != nil {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(all))
+	for jid, info := range all {
+		if jid.Server != types.DefaultUserServer {
+			continue
+		}
+		name := info.FullName
+		if name == "" {
+			name = info.FirstName
+		}
+		if name == "" {
+			name = info.PushName
+		}
+		if name == "" {
+			name = info.BusinessName
+		}
+		if name == "" {
+			name = jid.User
+		}
+		out = append(out, map[string]any{
+			"jid":   jid.String(),
+			"name":  name,
+			"phone": jid.User,
+		})
+	}
+	return out
+}
+
 func handleWhatsmeowEvent(ctx context.Context, cli *whatsmeow.Client, raw any) {
 	switch v := raw.(type) {
+	case *events.PairSuccess:
+		emit("LINK_SUCCESS", map[string]any{})
 	case *events.Connected:
 		emit("CONNECTED", map[string]any{"pushName": cli.Store.PushName})
+		if cli.Store.ID != nil {
+			emit("LINK_SUCCESS", map[string]any{})
+			go func() {
+				if contacts := collectContacts(ctx, cli); len(contacts) > 0 {
+					emit("CONTACTS_SYNC", map[string]any{"contacts": contacts})
+				}
+			}()
+		}
 	case *events.ClientOutdated:
 		mu.Lock()
 		paused405 = true
@@ -244,37 +331,107 @@ func handleWhatsmeowEvent(ctx context.Context, cli *whatsmeow.Client, raw any) {
 	case *events.LoggedOut:
 		emit("LOGGED_OUT_14D", map[string]any{"reason": v.Reason.String()})
 	case *events.HistorySync:
-		// Stream-parse in 500-message chunks to avoid JVM OOM
 		convs := v.Data.GetConversations()
 		total := len(convs)
-		batch := make([]map[string]any, 0, 500)
+		contactsMap, _ := cli.Store.Contacts.GetAllContacts(ctx)
+		chatsBatch := make([]map[string]any, 0, 50)
+		msgsBatch := make([]map[string]any, 0, 200)
 		for idx, c := range convs {
-			for _, m := range c.GetMessages() {
-				batch = append(batch, map[string]any{
-					"chatJid": c.GetID(),
-					"msgId":   m.GetMessage().GetKey().GetID(),
-					"ts":      m.GetMessage().GetMessageTimestamp(),
-				})
-				if len(batch) >= 500 {
-					historySeen += len(batch)
-					emit("HISTORY_SYNC_CHUNK", map[string]any{
-						"chats":    idx + 1,
-						"total":    total,
-						"messages": historySeen,
-					})
-					batch = batch[:0]
+			chatJidStr := c.GetID()
+			parsedJid, _ := types.ParseJID(chatJidStr)
+			displayName := c.GetName()
+			if displayName == "" && contactsMap != nil {
+				if ci, ok := contactsMap[parsedJid]; ok {
+					if ci.FullName != "" {
+						displayName = ci.FullName
+					} else if ci.PushName != "" {
+						displayName = ci.PushName
+					}
 				}
 			}
-		}
-		if len(batch) > 0 {
-			historySeen += len(batch)
-			emit("HISTORY_SYNC_CHUNK", map[string]any{
-				"chats":    total,
-				"total":    total,
-				"messages": historySeen,
-				"done":     true,
+			if displayName == "" {
+				displayName = parsedJid.User
+			}
+			if displayName == "" {
+				displayName = chatJidStr
+			}
+			var lastPreview string
+			var lastTsMs int64 = int64(c.GetConversationTimestamp()) * 1000
+			for _, hm := range c.GetMessages() {
+				wm := hm.GetMessage()
+				if wm == nil {
+					continue
+				}
+				msgId := wm.GetKey().GetID()
+				tsMs := int64(wm.GetMessageTimestamp()) * 1000
+				text := extractMessageText(wm.GetMessage())
+				if tsMs >= lastTsMs && text != "" {
+					lastTsMs = tsMs
+					lastPreview = text
+				} else if lastPreview == "" && text != "" {
+					lastPreview = text
+				}
+				if text == "" {
+					continue
+				}
+				sender := wm.GetKey().GetParticipant()
+				if sender == "" {
+					sender = chatJidStr
+				}
+				senderName := wm.GetPushName()
+				if senderName == "" {
+					senderName = displayName
+				}
+				msgsBatch = append(msgsBatch, map[string]any{
+					"chatJid":    chatJidStr,
+					"senderJid":  sender,
+					"senderName": senderName,
+					"msgId":      msgId,
+					"text":       text,
+					"tsMs":       tsMs,
+					"fromMe":     wm.GetKey().GetFromMe(),
+				})
+			}
+			chatsBatch = append(chatsBatch, map[string]any{
+				"jid":         chatJidStr,
+				"displayName": displayName,
+				"phone":       parsedJid.User,
+				"lastPreview": lastPreview,
+				"lastTsMs":    lastTsMs,
+				"unreadCount": int(c.GetUnreadCount()),
+				"isPinned":    c.GetPinned() > 0,
+				"isArchived":  c.GetArchived(),
+				"isGroup":     parsedJid.Server == types.GroupServer,
 			})
+			if len(msgsBatch) >= 200 || len(chatsBatch) >= 50 {
+				historySeen += len(msgsBatch)
+				emit("HISTORY_SYNC_DATA", map[string]any{
+					"chats":    chatsBatch,
+					"messages": msgsBatch,
+					"done":     false,
+				})
+				emit("HISTORY_SYNC_CHUNK", map[string]any{
+					"chats":    idx + 1,
+					"total":    total,
+					"messages": historySeen,
+					"done":     false,
+				})
+				chatsBatch = chatsBatch[:0]
+				msgsBatch = msgsBatch[:0]
+			}
 		}
+		historySeen += len(msgsBatch)
+		emit("HISTORY_SYNC_DATA", map[string]any{
+			"chats":    chatsBatch,
+			"messages": msgsBatch,
+			"done":     true,
+		})
+		emit("HISTORY_SYNC_CHUNK", map[string]any{
+			"chats":    total,
+			"total":    total,
+			"messages": historySeen,
+			"done":     true,
+		})
 	case *events.UndecryptableMessage:
 		emit("UNDECRYPTABLE", map[string]any{
 			"chatJid": v.Info.Chat.String(),
@@ -282,11 +439,15 @@ func handleWhatsmeowEvent(ctx context.Context, cli *whatsmeow.Client, raw any) {
 			"ts":      v.Info.Timestamp.UnixMilli(),
 		})
 	case *events.Message:
+		text := extractMessageText(v.Message)
+		if text == "" {
+			return
+		}
 		emit("MESSAGE", map[string]any{
 			"chatJid":   v.Info.Chat.String(),
 			"sender":    v.Info.Sender.String(),
 			"msgId":     v.Info.ID,
-			"text":      v.Message.GetConversation(),
+			"text":      text,
 			"ts":        v.Info.Timestamp.UnixMilli(),
 			"fromMe":    v.Info.IsFromMe,
 			"pushName":  v.Info.PushName,

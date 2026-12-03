@@ -26,7 +26,11 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.whatsfork.app.bridge.ConnectionState
+import com.whatsfork.app.bridge.WaContact
 import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.repository.HistorySyncUiState
 import com.whatsfork.app.ui.components.FloatingIconPill
@@ -77,6 +82,11 @@ fun ChatsRoot(
                 ConnectionState.RECONNECTING -> "Reconnecting…"
                 ConnectionState.CLIENT_OUTDATED_405 -> "405 Update"
                 ConnectionState.STOPPED -> "Offline"
+            },
+            statusColor = when (connectionState) {
+                ConnectionState.CONNECTED -> MaterialTheme.colorScheme.primary
+                ConnectionState.RECONNECTING -> MaterialTheme.colorScheme.tertiary
+                ConnectionState.CLIENT_OUTDATED_405, ConnectionState.STOPPED -> MaterialTheme.colorScheme.error
             },
             trailingContent = {
                 FloatingIconPill(
@@ -188,17 +198,50 @@ fun ChatsRoot(
 
             if (chats.isEmpty()) {
                 item(key = "empty_chats") {
-                    Box(
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(top = 24.dp),
+                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
-                        Text(
-                            text = "No conversations yet. Tap + to start a chat.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(52.dp),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChatBubbleOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "No chats synced yet",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "WhatsApp history syncs automatically in the background, or tap + to message any number right away.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FilledTonalButton(
+                                onClick = onDiagnosticsClick,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Check Sync Status")
+                            }
+                        }
                     }
                 }
             } else {
@@ -216,13 +259,19 @@ fun ChatRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp)
             .semantics { contentDescription = "Chat with ${chat.displayName}" },
+        shape = RoundedCornerShape(WhatsForkRadii.GroupedInner),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        onClick = onClick
+    ) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 68.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
@@ -256,7 +305,7 @@ fun ChatRow(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(chat.lastMessageTimestampMs)),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = if (chat.unreadCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -299,7 +348,7 @@ fun ChatRow(
                     ) {
                         Text(
                             text = chat.unreadCount.toString(),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
@@ -307,6 +356,7 @@ fun ChatRow(
                 }
             }
         }
+    }
     }
 }
 
@@ -373,8 +423,13 @@ fun ContactPickerScreen(
     chats: List<ChatEntity>,
     onSelectChat: (String) -> Unit,
     onBack: () -> Unit,
+    contacts: List<WaContact> = emptyList(),
+    onStartChatByPhone: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var phoneInput by remember { mutableStateOf("") }
+    val digitsCount = phoneInput.count { it.isDigit() }
+
     Column(modifier = modifier.fillMaxSize()) {
         FloatingPillHeader(
             title = "New Chat",
@@ -383,10 +438,81 @@ fun ContactPickerScreen(
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(chats, key = { it.jid }) { chat ->
-                ChatRow(chat = chat, onClick = { onSelectChat(chat.jid) })
+            item(key = "phone_entry_card") {
+                Surface(
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Message any number",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        OutlinedTextField(
+                            value = phoneInput,
+                            onValueChange = { phoneInput = it },
+                            label = { Text("Phone number with country code") },
+                            placeholder = { Text("+919876543210") },
+                            leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { onStartChatByPhone(phoneInput.trim()) },
+                            enabled = digitsCount >= 7,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Start Chat")
+                        }
+                    }
+                }
+            }
+            if (contacts.isNotEmpty()) {
+                item(key = "contacts_hdr") {
+                    Text(
+                        text = "WhatsApp Contacts",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                items(contacts, key = { "contact_${it.jid}" }) { contact ->
+                    ChatRow(
+                        chat = ChatEntity(
+                            jid = contact.jid,
+                            displayName = contact.name,
+                            phoneNumber = contact.phone,
+                            lastMessagePreview = "+${contact.phone}",
+                            lastMessageTimestampMs = System.currentTimeMillis()
+                        ),
+                        onClick = { onSelectChat(contact.jid) }
+                    )
+                }
+            }
+            if (chats.isNotEmpty()) {
+                item(key = "recent_hdr") {
+                    Text(
+                        text = "Recent Chats",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                items(chats, key = { it.jid }) { chat ->
+                    ChatRow(chat = chat, onClick = { onSelectChat(chat.jid) })
+                }
             }
         }
     }

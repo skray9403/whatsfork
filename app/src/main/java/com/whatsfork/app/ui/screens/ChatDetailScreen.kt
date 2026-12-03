@@ -98,6 +98,37 @@ fun ChatDetailScreen(
             }
         )
 
+        if (messages.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Start chatting with ${chat?.displayName ?: "this contact"}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "End-to-end encrypted on-device via whatsmeow.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
@@ -121,6 +152,7 @@ fun ChatDetailScreen(
                     onMediaTap = { onOpenMedia(msg) }
                 )
             }
+        }
         }
 
         // 52dp Pill Composer

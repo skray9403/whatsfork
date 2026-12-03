@@ -15,6 +15,34 @@ enum class ConnectionState {
     CLIENT_OUTDATED_405
 }
 
+data class WaContact(
+    val jid: String,
+    val name: String,
+    val phone: String
+)
+
+data class WaHistoryChat(
+    val jid: String,
+    val displayName: String,
+    val phone: String,
+    val lastPreview: String,
+    val lastTsMs: Long,
+    val unreadCount: Int,
+    val isPinned: Boolean,
+    val isArchived: Boolean,
+    val isGroup: Boolean
+)
+
+data class WaHistoryMsg(
+    val chatJid: String,
+    val senderJid: String,
+    val senderName: String,
+    val msgId: String,
+    val text: String,
+    val tsMs: Long,
+    val fromMe: Boolean
+)
+
 sealed interface WaEvent {
     data class Connected(val pushName: String) : WaEvent
     data class Reconnecting(val attempt: Int) : WaEvent
@@ -29,6 +57,16 @@ sealed interface WaEvent {
         val totalChats: Int,
         val messages: Int,
         val done: Boolean
+    ) : WaEvent
+
+    data class HistorySyncData(
+        val chats: List<WaHistoryChat>,
+        val messages: List<WaHistoryMsg>,
+        val done: Boolean
+    ) : WaEvent
+
+    data class ContactsSync(
+        val contacts: List<WaContact>
     ) : WaEvent
 
     data class IncomingMessage(
@@ -163,6 +201,73 @@ class WhatsmeowBridgeClient : WaBridge {
                 "QR_CODE" -> _events.tryEmit(WaEvent.QrCode(payload.optString("code")))
                 "PAIRING_CODE" -> _events.tryEmit(WaEvent.PairingCode(payload.optString("code")))
                 "LINK_SUCCESS" -> _events.tryEmit(WaEvent.LinkSuccess)
+                "CONTACTS_SYNC" -> {
+                    val arr = payload.optJSONArray("contacts")
+                    val list = buildList {
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                add(
+                                    WaContact(
+                                        jid = obj.optString("jid"),
+                                        name = obj.optString("name"),
+                                        phone = obj.optString("phone")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    _events.tryEmit(WaEvent.ContactsSync(list))
+                }
+                "HISTORY_SYNC_DATA" -> {
+                    val chatsArr = payload.optJSONArray("chats")
+                    val chatsList = buildList {
+                        if (chatsArr != null) {
+                            for (i in 0 until chatsArr.length()) {
+                                val obj = chatsArr.optJSONObject(i) ?: continue
+                                add(
+                                    WaHistoryChat(
+                                        jid = obj.optString("jid"),
+                                        displayName = obj.optString("displayName"),
+                                        phone = obj.optString("phone"),
+                                        lastPreview = obj.optString("lastPreview"),
+                                        lastTsMs = obj.optLong("lastTsMs"),
+                                        unreadCount = obj.optInt("unreadCount"),
+                                        isPinned = obj.optBoolean("isPinned"),
+                                        isArchived = obj.optBoolean("isArchived"),
+                                        isGroup = obj.optBoolean("isGroup")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    val msgsArr = payload.optJSONArray("messages")
+                    val msgsList = buildList {
+                        if (msgsArr != null) {
+                            for (i in 0 until msgsArr.length()) {
+                                val obj = msgsArr.optJSONObject(i) ?: continue
+                                add(
+                                    WaHistoryMsg(
+                                        chatJid = obj.optString("chatJid"),
+                                        senderJid = obj.optString("senderJid"),
+                                        senderName = obj.optString("senderName"),
+                                        msgId = obj.optString("msgId"),
+                                        text = obj.optString("text"),
+                                        tsMs = obj.optLong("tsMs"),
+                                        fromMe = obj.optBoolean("fromMe")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    _events.tryEmit(
+                        WaEvent.HistorySyncData(
+                            chats = chatsList,
+                            messages = msgsList,
+                            done = payload.optBoolean("done", false)
+                        )
+                    )
+                }
                 "HISTORY_SYNC_CHUNK" -> _events.tryEmit(
                     WaEvent.HistorySyncChunk(
                         chats = payload.optInt("chats"),

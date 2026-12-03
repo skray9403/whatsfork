@@ -3,7 +3,11 @@ package com.whatsfork.app.data.repository
 import android.content.Context
 import com.whatsfork.app.bridge.ConnectionState
 import com.whatsfork.app.bridge.WaBridge
+import com.whatsfork.app.bridge.WaContact
 import com.whatsfork.app.bridge.WaEvent
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.db.OutboxStatus
@@ -39,6 +43,9 @@ class SyncRepository(
 
     private val _historySyncState = MutableStateFlow(HistorySyncUiState())
     val historySyncState: StateFlow<HistorySyncUiState> = _historySyncState.asStateFlow()
+
+    private val _contacts = MutableStateFlow<List<WaContact>>(emptyList())
+    val contacts: StateFlow<List<WaContact>> = _contacts.asStateFlow()
 
     val connectionState: StateFlow<ConnectionState> = bridge.connectionState
     val activeChats: Flow<List<ChatEntity>> = db.chatDao().observeActiveChats()
@@ -85,8 +92,73 @@ class SyncRepository(
             fromMe = true,
             outboxStatus = OutboxStatus.PENDING
         )
+        val existing = db.chatDao().observeChat(chatJid).firstOrNull()
+        val phone = chatJid.substringBefore("@")
+        db.chatDao().upsertChats(
+            listOf(
+                existing?.copy(
+                    lastMessagePreview = text,
+                    lastMessageTimestampMs = now
+                ) ?: ChatEntity(
+                    jid = chatJid,
+                    displayName = "+$phone",
+                    phoneNumber = phone,
+                    lastMessagePreview = text,
+                    lastMessageTimestampMs = now
+                )
+            )
+        )
         db.messageDao().upsertMessage(pending)
-        dispatchPendingMessage(pending)
+        withContext(Dispatchers.IO) {
+            dispatchPendingMessage(pending)
+        }
+    }
+
+    suspend fun startNewChat(phoneOrJid: String, displayName: String? = null): String {
+        val jid = if (phoneOrJid.contains("@")) {
+            phoneOrJid.trim()
+        } else {
+            val digits = phoneOrJid.filter { it.isDigit() }
+            "${digits}@s.whatsapp.net"
+        }
+        val existing = db.chatDao().observeChat(jid).firstOrNull()
+        if (existing == null) {
+            val phone = jid.substringBefore("@")
+            db.chatDao().upsertChats(
+                listOf(
+                    ChatEntity(
+                        jid = jid,
+                        displayName = displayName?.ifBlank { null } ?: "+$phone",
+                        phoneNumber = phone,
+                        lastMessagePreview = "New chat",
+                        lastMessageTimestampMs = System.currentTimeMillis()
+                    )
+                )
+            )
+        }
+        return jid
+    }
+
+    suspend fun refreshContacts() {
+        val raw = withContext(Dispatchers.IO) {
+            bridge.sendCommand("GET_CONTACTS").getOrNull()
+        } ?: return
+        runCatching {
+            val arr = JSONObject(raw).optJSONArray("contacts") ?: return
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(
+                        WaContact(
+                            jid = obj.optString("jid"),
+                            name = obj.optString("name"),
+                            phone = obj.optString("phone")
+                        )
+                    )
+                }
+            }.sortedBy { it.name.lowercase() }
+            _contacts.value = list
+        }
     }
 
     suspend fun retryFailedMessage(msg: MessageEntity) {
@@ -174,6 +246,38 @@ class SyncRepository(
             is WaEvent.Connected -> flushPendingOutbox()
             is WaEvent.LinkSuccess -> prefs.setLinked(linked = true, showLoggedOutBanner = false)
             is WaEvent.LoggedOut14d -> handleLoggedOutPreservingArchive()
+            is WaEvent.ContactsSync -> {
+                _contacts.value = event.contacts.sortedBy { it.name.lowercase() }
+            }
+            is WaEvent.HistorySyncData -> {
+                val chatEntities = event.chats.map { c ->
+                    ChatEntity(
+                        jid = c.jid,
+                        displayName = c.displayName.ifBlank { c.phone.ifBlank { c.jid } },
+                        phoneNumber = c.phone,
+                        lastMessagePreview = c.lastPreview.ifBlank { "Synced chat" },
+                        lastMessageTimestampMs = c.lastTsMs,
+                        unreadCount = c.unreadCount,
+                        isPinned = c.isPinned,
+                        isArchived = c.isArchived,
+                        isGroup = c.isGroup
+                    )
+                }
+                val msgEntities = event.messages.map { m ->
+                    MessageEntity(
+                        clientMsgId = m.msgId,
+                        serverMsgId = m.msgId,
+                        chatJid = m.chatJid,
+                        senderJid = m.senderJid,
+                        senderName = m.senderName,
+                        body = m.text,
+                        timestampMs = m.tsMs,
+                        fromMe = m.fromMe,
+                        outboxStatus = OutboxStatus.DELIVERED
+                    )
+                }
+                db.messageDao().insertHistoryChunk(chatEntities, msgEntities)
+            }
             is WaEvent.HistorySyncChunk -> {
                 _historySyncState.value = HistorySyncUiState(
                     isSyncing = !event.done,
@@ -183,6 +287,26 @@ class SyncRepository(
                 )
             }
             is WaEvent.IncomingMessage -> {
+                val existing = db.chatDao().observeChat(event.chatJid).firstOrNull()
+                val phone = event.chatJid.substringBefore("@")
+                val fallbackName = event.pushName.ifBlank { "+$phone" }
+                db.chatDao().upsertChats(
+                    listOf(
+                        existing?.copy(
+                            lastMessagePreview = event.text,
+                            lastMessageTimestampMs = event.timestampMs,
+                            unreadCount = if (event.fromMe) existing.unreadCount else existing.unreadCount + 1
+                        ) ?: ChatEntity(
+                            jid = event.chatJid,
+                            displayName = fallbackName,
+                            phoneNumber = phone,
+                            lastMessagePreview = event.text,
+                            lastMessageTimestampMs = event.timestampMs,
+                            unreadCount = if (event.fromMe) 0 else 1,
+                            isGroup = event.chatJid.endsWith("@g.us")
+                        )
+                    )
+                )
                 db.messageDao().upsertMessage(
                     MessageEntity(
                         clientMsgId = event.msgId,

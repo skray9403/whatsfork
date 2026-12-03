@@ -87,6 +87,7 @@ fun WhatsForkApp(
     val statuses by app.syncRepository.statuses.collectAsState(initial = emptyList())
     val historySync by app.syncRepository.historySyncState.collectAsState()
     val connectionState by app.syncRepository.connectionState.collectAsState()
+    val contacts by app.syncRepository.contacts.collectAsState()
 
     var unlockedThisSession by remember { mutableStateOf(false) }
     var pairingCode by remember { mutableStateOf<String?>(null) }
@@ -323,11 +324,27 @@ fun WhatsForkApp(
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                             }
-                            AppRoute.ContactPicker -> ContactPickerScreen(
-                                chats = chats,
-                                onSelectChat = { jid -> backStack.add(AppRoute.ChatDetail(jid)) },
-                                onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
-                            )
+                            AppRoute.ContactPicker -> {
+                                LaunchedEffect(Unit) {
+                                    app.syncRepository.refreshContacts()
+                                }
+                                ContactPickerScreen(
+                                    chats = chats,
+                                    contacts = contacts,
+                                    onSelectChat = { jid ->
+                                        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                        backStack.add(AppRoute.ChatDetail(jid))
+                                    },
+                                    onStartChatByPhone = { phone ->
+                                        scope.launch {
+                                            val jid = app.syncRepository.startNewChat(phone)
+                                            if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                            backStack.add(AppRoute.ChatDetail(jid))
+                                        }
+                                    },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                            }
                             AppRoute.Archived -> ArchivedChatsScreen(
                                 archivedChats = archivedChats,
                                 onChatClick = { jid -> backStack.add(AppRoute.ChatDetail(jid)) },

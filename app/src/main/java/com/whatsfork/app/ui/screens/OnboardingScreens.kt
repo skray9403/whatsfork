@@ -378,7 +378,7 @@ fun DeviceLinkingScreen(
                                 ) {
                                     Text(
                                         text = pairingCode,
-                                        style = MaterialTheme.typography.headlineMedium,
+                                        style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold
                                     )
