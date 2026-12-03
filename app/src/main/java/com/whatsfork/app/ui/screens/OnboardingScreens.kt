@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -216,6 +217,8 @@ fun DeviceLinkingScreen(
     onRequestQr: () -> Unit,
     onClearLocalHistory: () -> Unit,
     onDismissLoggedOutBanner: () -> Unit,
+    isPairingLoading: Boolean = false,
+    pairingError: String? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = 8-Digit Code (default for single-device), 1 = QR
@@ -328,12 +331,37 @@ fun DeviceLinkingScreen(
                         )
                         Button(
                             onClick = { onRequestPairingCode(phoneInput.trim()) },
-                            enabled = phoneInput.isNotBlank() && aarAvailable,
+                            enabled = phoneInput.isNotBlank() && aarAvailable && !isPairingLoading,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                         ) {
-                            Text(if (aarAvailable) "Generate 8-Digit Code" else "AAR Bridge Not Bundled")
+                            if (isPairingLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Generating Code…")
+                            } else {
+                                Text(if (aarAvailable) "Generate 8-Digit Code" else "AAR Bridge Not Bundled")
+                            }
+                        }
+
+                        if (!pairingError.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            ) {
+                                Text(
+                                    text = pairingError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp)
+                                )
+                            }
                         }
 
                         if (!pairingCode.isNullOrBlank()) {
