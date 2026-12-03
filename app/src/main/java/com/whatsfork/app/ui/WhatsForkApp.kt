@@ -54,7 +54,10 @@ import com.whatsfork.app.ui.screens.StatusViewerOverlay
 import com.whatsfork.app.ui.screens.StorageSettingsScreen
 import com.whatsfork.app.ui.theme.WhatsForkTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 sealed interface AppRoute {
     data object Chats : AppRoute
@@ -88,12 +91,28 @@ fun WhatsForkApp(
     var unlockedThisSession by remember { mutableStateOf(false) }
     var pairingCode by remember { mutableStateOf<String?>(null) }
     var qrPayload by remember { mutableStateOf<String?>(null) }
+    var isPairingLoading by remember { mutableStateOf(false) }
+    var pairingError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            app.syncRepository.startBridge()
+        }
         app.bridge.events.collect { ev ->
             when (ev) {
-                is WaEvent.PairingCode -> pairingCode = ev.code
-                is WaEvent.QrCode -> qrPayload = ev.code
+                is WaEvent.PairingCode -> {
+                    pairingCode = ev.code
+                    pairingError = null
+                    isPairingLoading = false
+                }
+                is WaEvent.QrCode -> {
+                    qrPayload = ev.code
+                    pairingError = null
+                }
+                is WaEvent.Stopped -> {
+                    pairingError = ev.reason
+                    isPairingLoading = false
+                }
                 else -> Unit
             }
         }
@@ -149,10 +168,35 @@ fun WhatsForkApp(
                         pairingCode = pairingCode,
                         qrPayload = qrPayload,
                         aarAvailable = app.bridge.aarAvailable,
+                        isPairingLoading = isPairingLoading,
+                        pairingError = pairingError,
                         onRequestPairingCode = { phone ->
-                            app.bridge.sendCommand("START_LOGIN_CODE", mapOf("phoneNumber" to phone))
+                            scope.launch {
+                                isPairingLoading = true
+                                pairingError = null
+                                val result = withContext(Dispatchers.IO) {
+                                    app.bridge.sendCommand("START_LOGIN_CODE", mapOf("phoneNumber" to phone))
+                                }
+                                result.onSuccess { raw ->
+                                    val code = runCatching { JSONObject(raw).optString("code") }.getOrNull()
+                                    if (!code.isNullOrBlank()) pairingCode = code
+                                }.onFailure { err ->
+                                    pairingError = err.message ?: "Failed to generate pairing code"
+                                }
+                                isPairingLoading = false
+                            }
                         },
-                        onRequestQr = { app.bridge.sendCommand("START_LOGIN_QR") },
+                        onRequestQr = {
+                            scope.launch {
+                                pairingError = null
+                                val result = withContext(Dispatchers.IO) {
+                                    app.bridge.sendCommand("START_LOGIN_QR")
+                                }
+                                result.onFailure { err ->
+                                    pairingError = err.message ?: "Failed to start QR pairing"
+                                }
+                            }
+                        },
                         onClearLocalHistory = { scope.launch { app.syncRepository.clearLocalHistory() } },
                         onDismissLoggedOutBanner = {
                             scope.launch { app.prefsRepository.setLinked(false, showLoggedOutBanner = false) }
