@@ -104,8 +104,9 @@ class WhatsmeowBridgeClient : WaBridge {
             val connectMethod = cls.getMethod("connect", String::class.java, callbackInterface)
             connectMethod.invoke(null, dbPath, proxy)
         }.onFailure { err ->
+            val rootErr = (err as? java.lang.reflect.InvocationTargetException)?.targetException ?: err
             _connectionState.value = ConnectionState.STOPPED
-            _events.tryEmit(WaEvent.Stopped(err.message ?: "Bridge connect failed"))
+            _events.tryEmit(WaEvent.Stopped(rootErr.message ?: "Bridge connect failed"))
         }
     }
 
@@ -127,6 +128,9 @@ class WhatsmeowBridgeClient : WaBridge {
             val method = cls.getMethod("sendCommand", ByteArray::class.java)
             val resultBytes = method.invoke(null, json) as? ByteArray ?: ByteArray(0)
             resultBytes.decodeToString()
+        }.recoverCatching { err ->
+            val rootErr = (err as? java.lang.reflect.InvocationTargetException)?.targetException ?: err
+            throw rootErr
         }
     }
 
