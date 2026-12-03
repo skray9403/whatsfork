@@ -1,0 +1,392 @@
+package com.whatsfork.app.ui
+
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.layout.AnimatedPane
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
+import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import com.whatsfork.app.WhatsForkApplication
+import com.whatsfork.app.bridge.WaEvent
+import com.whatsfork.app.data.db.StatusEntity
+import com.whatsfork.app.data.preferences.UserPreferences
+import com.whatsfork.app.ui.components.RootTab
+import com.whatsfork.app.ui.components.WhatsForkDockSpecs
+import com.whatsfork.app.ui.components.ZeroSumMorphingDock
+import com.whatsfork.app.ui.screens.AboutRisksScreen
+import com.whatsfork.app.ui.screens.AppLockGate
+import com.whatsfork.app.ui.screens.AppearanceSettingsScreen
+import com.whatsfork.app.ui.screens.ArchivedChatsScreen
+import com.whatsfork.app.ui.screens.ChatDetailScreen
+import com.whatsfork.app.ui.screens.ChatInfoScreen
+import com.whatsfork.app.ui.screens.ChatsRoot
+import com.whatsfork.app.ui.screens.ConnectionDiagnosticsScreen
+import com.whatsfork.app.ui.screens.ContactPickerScreen
+import com.whatsfork.app.ui.screens.DeviceLinkingScreen
+import com.whatsfork.app.ui.screens.MediaViewerOverlay
+import com.whatsfork.app.ui.screens.NotificationSettingsScreen
+import com.whatsfork.app.ui.screens.PrivacySettingsScreen
+import com.whatsfork.app.ui.screens.RiskDisclosureScreen
+import com.whatsfork.app.ui.screens.SearchScreen
+import com.whatsfork.app.ui.screens.SettingsRoot
+import com.whatsfork.app.ui.screens.SettingsSubRoute
+import com.whatsfork.app.ui.screens.StatusComposerScreen
+import com.whatsfork.app.ui.screens.StatusRoot
+import com.whatsfork.app.ui.screens.StatusViewerOverlay
+import com.whatsfork.app.ui.theme.WhatsForkTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+sealed interface AppRoute {
+    data object Chats : AppRoute
+    data object Status : AppRoute
+    data object Settings : AppRoute
+    data class ChatDetail(val chatJid: String) : AppRoute
+    data class ChatInfo(val chatJid: String) : AppRoute
+    data class MediaViewer(val path: String?, val label: String) : AppRoute
+    data object Search : AppRoute
+    data object ContactPicker : AppRoute
+    data object Archived : AppRoute
+    data class StatusViewer(val status: StatusEntity) : AppRoute
+    data object StatusComposer : AppRoute
+    data class SettingsSub(val sub: SettingsSubRoute) : AppRoute
+}
+
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+@Composable
+fun WhatsForkApp(
+    app: WhatsForkApplication,
+    onBiometricUnlockRequest: (() -> Unit) -> Unit
+) {
+    val prefs by app.prefsRepository.preferences.collectAsState(initial = UserPreferences())
+    val chats by app.syncRepository.activeChats.collectAsState(initial = emptyList())
+    val archivedChats by app.syncRepository.archivedChats.collectAsState(initial = emptyList())
+    val archivedCount by app.syncRepository.archivedCount.collectAsState(initial = 0)
+    val statuses by app.syncRepository.statuses.collectAsState(initial = emptyList())
+    val historySync by app.syncRepository.historySyncState.collectAsState()
+    val connectionState by app.syncRepository.connectionState.collectAsState()
+
+    var unlockedThisSession by remember { mutableStateOf(false) }
+    var pairingCode by remember { mutableStateOf<String?>(null) }
+    var qrPayload by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        app.bridge.events.collect { ev ->
+            when (ev) {
+                is WaEvent.PairingCode -> pairingCode = ev.code
+                is WaEvent.QrCode -> qrPayload = ev.code
+                else -> Unit
+            }
+        }
+    }
+
+    val scope = rememberCoroutineScope()
+    val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Chats) }
+    var activeTab by remember { mutableStateOf(RootTab.CHATS) }
+    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+
+    val currentRoute = backStack.last()
+    val previousRoute = backStack.getOrNull(backStack.lastIndex - 1) ?: AppRoute.Chats
+    val canGoBack = backStack.size > 1
+
+    PredictiveBackHandler(enabled = canGoBack) { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                predictiveBackProgress = backEvent.progress
+            }
+            predictiveBackProgress = 0f
+            if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+        } catch (_: CancellationException) {
+            predictiveBackProgress = 0f
+        }
+    }
+
+    val chatsListState = rememberLazyListState()
+    val isScrolled by remember {
+        derivedStateOf {
+            chatsListState.firstVisibleItemIndex > 0 || chatsListState.firstVisibleItemScrollOffset > 70
+        }
+    }
+
+    WhatsForkTheme(
+        themeMode = prefs.themeMode,
+        reducedMotionOverride = prefs.reducedMotion
+    ) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            when {
+                prefs.appLockEnabled && !unlockedThisSession -> {
+                    AppLockGate(
+                        onUnlockClick = { onBiometricUnlockRequest { unlockedThisSession = true } }
+                    )
+                }
+                !prefs.riskAcknowledged -> {
+                    RiskDisclosureScreen(
+                        onContinue = { scope.launch { app.prefsRepository.setRiskAcknowledged(true) } }
+                    )
+                }
+                !prefs.isLinked -> {
+                    DeviceLinkingScreen(
+                        loggedOutBannerVisible = prefs.loggedOutBannerVisible,
+                        pairingCode = pairingCode,
+                        qrPayload = qrPayload,
+                        aarAvailable = app.bridge.aarAvailable,
+                        onRequestPairingCode = { phone ->
+                            app.bridge.sendCommand("START_LOGIN_CODE", mapOf("phoneNumber" to phone))
+                        },
+                        onRequestQr = { app.bridge.sendCommand("START_LOGIN_QR") },
+                        onClearLocalHistory = { scope.launch { app.syncRepository.clearLocalHistory() } },
+                        onDismissLoggedOutBanner = {
+                            scope.launch { app.prefsRepository.setLinked(false, showLoggedOutBanner = false) }
+                        }
+                    )
+                }
+                else -> {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        when (currentRoute) {
+                            AppRoute.Chats -> {
+                                val navigator = rememberListDetailPaneScaffoldNavigator<String>()
+                                ListDetailPaneScaffold(
+                                    directive = navigator.scaffoldDirective,
+                                    value = navigator.scaffoldValue,
+                                    listPane = {
+                                        AnimatedPane {
+                                            ChatsRoot(
+                                                chats = chats,
+                                                archivedCount = archivedCount,
+                                                historySyncState = historySync,
+                                                connectionState = connectionState,
+                                                listState = chatsListState,
+                                                onChatClick = { jid ->
+                                                    scope.launch { app.syncRepository.markChatRead(jid) }
+                                                    if (navigator.scaffoldDirective.maxHorizontalPartitions > 1) {
+                                                        scope.launch {
+                                                            navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, jid)
+                                                        }
+                                                    } else {
+                                                        backStack.add(AppRoute.ChatDetail(jid))
+                                                    }
+                                                },
+                                                onSearchClick = { backStack.add(AppRoute.Search) },
+                                                onArchivedClick = { backStack.add(AppRoute.Archived) },
+                                                onDiagnosticsClick = {
+                                                    backStack.add(AppRoute.SettingsSub(SettingsSubRoute.CONNECTION))
+                                                }
+                                            )
+                                        }
+                                    },
+                                    detailPane = {
+                                        val selectedJid = navigator.currentDestination?.contentKey
+                                        if (selectedJid != null) {
+                                            val chat by app.syncRepository.observeChat(selectedJid).collectAsState(initial = null)
+                                            val msgs by app.syncRepository.observeMessages(selectedJid).collectAsState(initial = emptyList())
+                                            AnimatedPane {
+                                                ChatDetailScreen(
+                                                    chat = chat,
+                                                    messages = msgs,
+                                                    showBackPill = false,
+                                                    onSendMessage = { text ->
+                                                        scope.launch { app.syncRepository.enqueueOutgoingMessage(selectedJid, text) }
+                                                    },
+                                                    onRetryFailed = { m ->
+                                                        scope.launch { app.syncRepository.retryFailedMessage(m) }
+                                                    },
+                                                    onDeleteMessage = { id ->
+                                                        scope.launch { app.syncRepository.deleteMessage(id) }
+                                                    },
+                                                    onReactMessage = { id, emoji ->
+                                                        scope.launch { app.syncRepository.reactToMessage(selectedJid, id, emoji) }
+                                                    },
+                                                    onRetryUndecryptable = { _ ->
+                                                        app.bridge.sendCommand("RECONNECT_NETWORK")
+                                                    },
+                                                    onOpenMedia = { m ->
+                                                        backStack.add(AppRoute.MediaViewer(m.mediaPath, m.mediaLabel ?: "Media"))
+                                                    },
+                                                    onOpenChatInfo = { backStack.add(AppRoute.ChatInfo(selectedJid)) },
+                                                    onBack = { scope.launch { navigator.navigateBack() } }
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                            is AppRoute.ChatDetail -> {
+                                val chat by app.syncRepository.observeChat(currentRoute.chatJid).collectAsState(initial = null)
+                                val msgs by app.syncRepository.observeMessages(currentRoute.chatJid).collectAsState(initial = emptyList())
+                                ChatDetailScreen(
+                                    chat = chat,
+                                    messages = msgs,
+                                    onSendMessage = { text ->
+                                        scope.launch { app.syncRepository.enqueueOutgoingMessage(currentRoute.chatJid, text) }
+                                    },
+                                    onRetryFailed = { m ->
+                                        scope.launch { app.syncRepository.retryFailedMessage(m) }
+                                    },
+                                    onDeleteMessage = { id ->
+                                        scope.launch { app.syncRepository.deleteMessage(id) }
+                                    },
+                                    onReactMessage = { id, emoji ->
+                                        scope.launch { app.syncRepository.reactToMessage(currentRoute.chatJid, id, emoji) }
+                                    },
+                                    onRetryUndecryptable = { _ -> app.bridge.sendCommand("RECONNECT_NETWORK") },
+                                    onOpenMedia = { m ->
+                                        backStack.add(AppRoute.MediaViewer(m.mediaPath, m.mediaLabel ?: "Media"))
+                                    },
+                                    onOpenChatInfo = { backStack.add(AppRoute.ChatInfo(currentRoute.chatJid)) },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                            }
+                            is AppRoute.ChatInfo -> {
+                                val chat by app.syncRepository.observeChat(currentRoute.chatJid).collectAsState(initial = null)
+                                ChatInfoScreen(
+                                    chat = chat,
+                                    onToggleMute = { m -> scope.launch { app.syncRepository.setChatMuted(currentRoute.chatJid, m) } },
+                                    onToggleArchive = { a -> scope.launch { app.syncRepository.setChatArchived(currentRoute.chatJid, a) } },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                            }
+                            is AppRoute.MediaViewer -> MediaViewerOverlay(
+                                mediaPath = currentRoute.path,
+                                label = currentRoute.label,
+                                onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                            )
+                            AppRoute.Search -> {
+                                var searchQuery by remember { mutableStateOf("") }
+                                val results by app.syncRepository.searchChats(searchQuery).collectAsState(initial = chats)
+                                SearchScreen(
+                                    chats = results,
+                                    onQueryChange = { searchQuery = it },
+                                    onChatClick = { jid -> backStack.add(AppRoute.ChatDetail(jid)) },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                            }
+                            AppRoute.ContactPicker -> ContactPickerScreen(
+                                chats = chats,
+                                onSelectChat = { jid -> backStack.add(AppRoute.ChatDetail(jid)) },
+                                onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                            )
+                            AppRoute.Archived -> ArchivedChatsScreen(
+                                archivedChats = archivedChats,
+                                onChatClick = { jid -> backStack.add(AppRoute.ChatDetail(jid)) },
+                                onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                            )
+                            AppRoute.Status -> StatusRoot(
+                                statuses = statuses,
+                                onOpenStatus = { st ->
+                                    scope.launch { app.syncRepository.markStatusViewed(st.id) }
+                                    backStack.add(AppRoute.StatusViewer(st))
+                                }
+                            )
+                            is AppRoute.StatusViewer -> StatusViewerOverlay(
+                                status = currentRoute.status,
+                                onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                            )
+                            AppRoute.StatusComposer -> StatusComposerScreen(
+                                onPostStatus = { _ ->
+                                    if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                },
+                                onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                            )
+                            AppRoute.Settings -> SettingsRoot(
+                                connectionState = connectionState,
+                                onOpenSubRoute = { sub -> backStack.add(AppRoute.SettingsSub(sub)) }
+                            )
+                            is AppRoute.SettingsSub -> when (currentRoute.sub) {
+                                SettingsSubRoute.CONNECTION -> ConnectionDiagnosticsScreen(
+                                    connectionState = connectionState,
+                                    aarVersion = app.bridge.aarProtocolVersion,
+                                    onReconnect = { app.syncRepository.startBridge() }
+                                )
+                                SettingsSubRoute.NOTIFICATIONS -> NotificationSettingsScreen()
+                                SettingsSubRoute.PRIVACY -> PrivacySettingsScreen(
+                                    prefs = prefs,
+                                    onToggleAppLock = { scope.launch { app.prefsRepository.setAppLockEnabled(it) } },
+                                    onSelectLockScreenMode = { scope.launch { app.prefsRepository.setLockScreenContentMode(it) } },
+                                    onUnlinkDevice = { scope.launch { app.syncRepository.handleLoggedOutPreservingArchive() } },
+                                    onClearHistory = { scope.launch { app.syncRepository.clearLocalHistory() } }
+                                )
+                                SettingsSubRoute.STORAGE -> {
+                                    var cacheBytes by remember { mutableStateOf(app.syncRepository.calculateCacheBytes()) }
+                                    StorageSettingsScreen(
+                                        cacheBytes = cacheBytes,
+                                        onClearCache = {
+                                            app.syncRepository.clearMediaCache()
+                                            cacheBytes = app.syncRepository.calculateCacheBytes()
+                                        }
+                                    )
+                                }
+                                SettingsSubRoute.APPEARANCE -> AppearanceSettingsScreen(
+                                    prefs = prefs,
+                                    onSelectTheme = { scope.launch { app.prefsRepository.setThemeMode(it) } },
+                                    onToggleReducedMotion = { scope.launch { app.prefsRepository.setReducedMotion(it) } }
+                                )
+                                SettingsSubRoute.ABOUT -> AboutRisksScreen()
+                            }
+                        }
+
+                        val showDock = currentRoute is AppRoute.Chats ||
+                            currentRoute is AppRoute.Status ||
+                            currentRoute is AppRoute.Settings ||
+                            currentRoute is AppRoute.SettingsSub
+
+                        ZeroSumMorphingDock(
+                            currentSpec = dockSpecFor(currentRoute, activeTab),
+                            previousSpec = dockSpecFor(previousRoute, activeTab),
+                            predictiveBackProgress = predictiveBackProgress,
+                            activeTab = activeTab,
+                            isScrolled = isScrolled && currentRoute is AppRoute.Chats,
+                            visible = showDock,
+                            onTabSelected = { tab ->
+                                activeTab = tab
+                                backStack.clear()
+                                backStack.add(
+                                    when (tab) {
+                                        RootTab.CHATS -> AppRoute.Chats
+                                        RootTab.STATUS -> AppRoute.Status
+                                        RootTab.SETTINGS -> AppRoute.Settings
+                                    }
+                                )
+                            },
+                            onFabClick = {
+                                when (activeTab) {
+                                    RootTab.CHATS -> backStack.add(AppRoute.ContactPicker)
+                                    RootTab.STATUS -> backStack.add(AppRoute.StatusComposer)
+                                    RootTab.SETTINGS -> Unit
+                                }
+                            },
+                            onBackClick = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
+                            onRightActionClick = {},
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun dockSpecFor(route: AppRoute, activeTab: RootTab) = when (route) {
+    AppRoute.Chats -> WhatsForkDockSpecs.root(RootTab.CHATS)
+    AppRoute.Status -> WhatsForkDockSpecs.root(RootTab.STATUS)
+    AppRoute.Settings -> WhatsForkDockSpecs.root(RootTab.SETTINGS)
+    is AppRoute.SettingsSub -> WhatsForkDockSpecs.subPage(route.sub.title, hasRightAction = false)
+    else -> WhatsForkDockSpecs.root(activeTab)
+}

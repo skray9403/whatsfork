@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>WhatsFork — FigCraft Interactive Prototype (Stage 9/15)</title>
+<style>
+  :root {
+    --bg-canvas: #0f1115;
+    --panel-bg: #171a21;
+    --panel-border: #262b36;
+    --text-ui: #e6e9ef;
+    --text-muted: #9aa2b1;
+
+    --wf-surface: #F8F9FA;
+    --wf-surface-low: #F1F3F4;
+    --wf-surface-cont: #FFFFFF;
+    --wf-surface-high: #E4E6E3;
+    --wf-on-surface: #1F1F1F;
+    --wf-on-surface-var: #444746;
+    --wf-outline: #C4C7C5;
+    --wf-outline-var: #E0E2E0;
+    --wf-primary: #0B57D0;
+    --wf-on-primary: #FFFFFF;
+    --wf-primary-cont: #D3E3FD;
+    --wf-on-primary-cont: #041E49;
+    --wf-pill-active: #E3E5E0;
+    --wf-pill-active-text: #1F1F1F;
+    --wf-error: #B3261E;
+    --wf-error-cont: #F9DEDC;
+    --wf-on-error-cont: #410E0B;
+    --wf-connected: #146C2E;
+    --wf-reconnecting: #B06000;
+    --wf-read-tick: #0B57D0;
+  }
+
+  [data-theme="dark"] {
+    --wf-surface: #121316;
+    --wf-surface-low: #1A1C20;
+    --wf-surface-cont: #22252A;
+    --wf-surface-high: #2E323A;
+    --wf-on-surface: #E3E3E3;
+    --wf-on-surface-var: #C4C7C5;
+    --wf-outline: #8E918F;
+    --wf-outline-var: #343840;
+    --wf-primary: #A8C7FA;
+    --wf-on-primary: #062E6F;
+    --wf-primary-cont: #0842A0;
+    --wf-on-primary-cont: #D3E3FD;
+    --wf-pill-active: #343842;
+    --wf-pill-active-text: #E3E3E3;
+    --wf-error: #F2B8B5;
+    --wf-error-cont: #8C1D18;
+    --wf-on-error-cont: #F9DEDC;
+    --wf-connected: #6DD58C;
+    --wf-reconnecting: #FFB74D;
+    --wf-read-tick: #7FCFFF;
+  }
+
+  [data-theme="amoled"] {
+    --wf-surface: #000000;
+    --wf-surface-low: #0D0E10;
+    --wf-surface-cont: #181A1F;
+    --wf-surface-high: #242830;
+    --wf-on-surface: #F2F2F2;
+    --wf-on-surface-var: #A8ABB0;
+    --wf-outline: #747775;
+    --wf-outline-var: #2A2D33;
+    --wf-primary: #A8C7FA;
+    --wf-on-primary: #062E6F;
+    --wf-primary-cont: #0842A0;
+    --wf-on-primary-cont: #D3E3FD;
+    --wf-pill-active: #2B2F38;
+    --wf-pill-active-text: #F2F2F2;
+    --wf-error: #F2B8B5;
+    --wf-error-cont: #601410;
+    --wf-on-error-cont: #F9DEDC;
+    --wf-connected: #6DD58C;
+    --wf-reconnecting: #FFB74D;
+    --wf-read-tick: #7FCFFF;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Google Sans', 'Roboto', system-ui, -apple-system, sans-serif;
+    background: var(--bg-canvas);
+    color: var(--text-ui);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .studio-bar {
+    position: sticky; top: 0; z-index: 50;
+    background: var(--panel-bg);
+    border-bottom: 1px solid var(--panel-border);
+    padding: 10px 20px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .studio-title { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; }
+  .stage-badge { background: #164e34; color: #6dd58c; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .seg-btn {
+    background: #222631; color: var(--text-muted); border: 1px solid var(--panel-border);
+    padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 500; cursor: pointer;
+  }
+  .seg-btn.active { background: #a8c7fa; color: #062e6f; border-color: #a8c7fa; font-weight: 600; }
+
+  .workspace {
+    flex: 1; display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start;
+    gap: 32px; padding: 24px 20px 48px; max-width: 1200px; margin: 0 auto; width: 100%;
+  }
+
+  /* Interactive Phone */
+  .phone {
+    width: 368px; height: 790px;
+    background: var(--wf-surface); color: var(--wf-on-surface);
+    border-radius: 38px; border: 6px solid #262932;
+    overflow: hidden; position: relative; display: flex; flex-direction: column;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.5); flex-shrink: 0;
+  }
+  .phone.font-200 { font-size: 125%; }
+  .status-bar {
+    height: 32px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; font-weight: 600; color: var(--wf-on-surface); flex-shrink: 0; z-index: 5;
+  }
+
+  .screen-layer {
+    position: absolute; inset: 32px 0 0 0;
+    background: var(--wf-surface); display: flex; flex-direction: column;
+    transform-origin: center center; transition: transform 0.22s cubic-bezier(0.05,0.7,0.1,1), opacity 0.18s ease;
+  }
+  .phone.reduced-motion .screen-layer,
+  .phone.reduced-motion .dock-row,
+  .phone.reduced-motion .dock-rail { transition: none !important; }
+
+  .top-chrome {
+    padding: 6px 16px 8px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+  }
+  .app-title { font-size: 22px; font-weight: 600; letter-spacing: -0.3px; }
+  .pill-group { display: flex; align-items: center; gap: 8px; }
+  .icon-pill {
+    height: 40px; min-width: 40px; padding: 0 12px; border-radius: 999px;
+    background: var(--wf-surface-low); border: 1px solid var(--wf-outline-var);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    font-size: 12px; font-weight: 500; color: var(--wf-on-surface); cursor: pointer;
+  }
+  .conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wf-connected); }
+  .conn-dot.warn { background: var(--wf-reconnecting); }
+  .conn-dot.err { background: var(--wf-error); }
+
+  .screen-body {
+    flex: 1; overflow-y: auto; padding: 0 16px 98px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .screen-body::-webkit-scrollbar { display: none; }
+
+  /* Reference Floating Pill Bottom Bar */
+  .dock-area {
+    position: absolute; left: 0; right: 0; bottom: 16px;
+    display: flex; justify-content: center; align-items: center; padding: 0 14px; z-index: 20;
+  }
+  .dock-row {
+    width: 324px; display: flex; align-items: center; justify-content: center; gap: 8px;
+    transition: transform 0.22s cubic-bezier(0.2,0.8,0.2,1);
+  }
+  .dock-row.compacted { transform: scale(0.86) translateY(4px); }
+  .dock-rail {
+    flex: 1; height: 56px; border-radius: 999px; background: var(--wf-surface-cont);
+    display: flex; align-items: center; justify-content: space-between; padding: 6px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.16), 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .dock-tab {
+    height: 44px; padding: 0 14px; border-radius: 999px;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    font-size: 13px; font-weight: 500; color: var(--wf-on-surface-var); cursor: pointer; white-space: nowrap;
+  }
+  .dock-tab .tab-ico { display: none; font-size: 15px; }
+  .dock-tab.active {
+    background: var(--wf-pill-active); color: var(--wf-pill-active-text); font-weight: 600; padding: 0 16px;
+  }
+  .dock-tab.active .tab-ico { display: inline-flex; }
+  .dock-circle-btn {
+    width: 56px; height: 56px; border-radius: 999px; background: var(--wf-surface-cont);
+    color: var(--wf-on-surface); display: flex; align-items: center; justify-content: center;
+    font-size: 20px; font-weight: 500; cursor: pointer; flex-shrink: 0;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.16), 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .cap-circle {
+    width: 56px; height: 56px; border-radius: 999px; background: var(--wf-surface-cont);
+    display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 600;
+    cursor: pointer; flex-shrink: 0; box-shadow: 0 8px 24px rgba(0,0,0,0.16), 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .cap-center {
+    flex: 1; height: 56px; border-radius: 999px; background: var(--wf-surface-cont);
+    display: flex; align-items: center; justify-content: center; padding: 0 16px;
+    font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.16), 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .gesture-pill {
+    position: absolute; bottom: 5px; left: 50%; transform: translateX(-50%);
+    width: 108px; height: 4px; border-radius: 999px; background: var(--wf-on-surface); opacity: 0.28; z-index: 25;
+  }
+
+  /* Components */
+  .banner { border-radius: 16px; padding: 10px 14px; font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .banner.info { background: var(--wf-primary-cont); color: var(--wf-on-primary-cont); }
+  .banner.error { background: var(--wf-error-cont); color: var(--wf-on-error-cont); }
+  .banner.neutral { background: var(--wf-surface-low); border: 1px solid var(--wf-outline-var); }
+
+  .chat-row {
+    display: flex; align-items: center; gap: 12px; padding: 8px 6px; min-height: 62px;
+    border-radius: 16px; cursor: pointer;
+  }
+  .chat-row:hover { background: var(--wf-surface-low); }
+  .avatar {
+    width: 44px; height: 44px; border-radius: 50%; background: var(--wf-primary-cont); color: var(--wf-on-primary-cont);
+    display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 15px; flex-shrink: 0;
+  }
+  .avatar.ring-new { box-shadow: 0 0 0 2.5px var(--wf-surface), 0 0 0 5px var(--wf-primary); }
+  .avatar.ring-seen { box-shadow: 0 0 0 2.5px var(--wf-surface), 0 0 0 4px var(--wf-outline); }
+  .chat-meta { flex: 1; min-width: 0; }
+  .chat-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 2px; }
+  .chat-name { font-size: 15px; font-weight: 500; }
+  .chat-time { font-size: 11px; color: var(--wf-on-surface-var); }
+  .chat-sub { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: var(--wf-on-surface-var); }
+  .chat-preview { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .unread-badge {
+    min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+    background: var(--wf-primary); color: var(--wf-on-primary); font-size: 11px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  .bubble-wrap { display: flex; flex-direction: column; gap: 3px; }
+  .bubble-wrap.out { align-items: flex-end; }
+  .bubble-wrap.in { align-items: flex-start; }
+  .bubble {
+    max-width: 82%; padding: 10px 14px; font-size: 14px; line-height: 1.38; border-radius: 20px; cursor: pointer;
+  }
+  .bubble.in { background: var(--wf-surface-low); color: var(--wf-on-surface); border-bottom-left-radius: 6px; }
+  .bubble.out { background: var(--wf-primary-cont); color: var(--wf-on-primary-cont); border-bottom-right-radius: 6px; }
+  .bubble.undecryptable { background: var(--wf-surface-low); border: 1px dashed var(--wf-outline); color: var(--wf-on-surface-var); font-style: italic; }
+  .bubble-foot { display: flex; align-items: center; justify-content: flex-end; gap: 5px; font-size: 10px; margin-top: 4px; opacity: 0.85; }
+  .tick-read { color: var(--wf-read-tick); font-weight: 700; }
+  .tick-err { color: var(--wf-error); font-weight: 700; }
+  .system-pill {
+    align-self: center; background: var(--wf-surface-low); color: var(--wf-on-surface-var);
+    border-radius: 999px; padding: 4px 12px; font-size: 11px; margin: 4px 0;
+  }
+  .reaction-pill {
+    display: inline-flex; align-items: center; gap: 4px; background: var(--wf-surface-low);
+    border: 1px solid var(--wf-outline-var); border-radius: 999px; padding: 2px 8px; font-size: 11px;
+  }
+  .composer-bar {
+    position: absolute; left: 16px; right: 16px; bottom: 82px; height: 48px; border-radius: 999px;
+    background: var(--wf-surface-low); border: 1px solid var(--wf-outline-var);
+    display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; z-index: 15;
+  }
+  .composer-input {
+    flex: 1; background: transparent; border: none; outline: none; color: var(--wf-on-surface); font-size: 14px;
+  }
+  .send-btn {
+    width: 34px; height: 34px; border-radius: 50%; background: var(--wf-primary); color: var(--wf-on-primary);
+    border: none; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; cursor: pointer;
+  }
+
+  .section-hdr {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.6px; color: var(--wf-primary);
+    text-transform: uppercase; margin-top: 6px; padding-left: 4px;
+  }
+  .pill-stack { display: flex; flex-direction: column; gap: 2px; }
+  .setting-row {
+    background: var(--wf-surface-low); padding: 12px 14px; display: flex; align-items: center;
+    justify-content: space-between; gap: 12px; min-height: 56px; border-radius: 4px; cursor: pointer;
+  }
+  .setting-row:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+  .setting-row:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+  .setting-row.single { border-radius: 20px; }
+  .setting-title { font-size: 14px; font-weight: 500; }
+  .setting-sub { font-size: 12px; color: var(--wf-on-surface-var); margin-top: 1px; }
+
+  .cta-btn {
+    width: 100%; min-height: 48px; border-radius: 999px; background: var(--wf-primary); color: var(--wf-on-primary);
+    border: none; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .cta-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .tonal-btn {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 0 16px;
+    border-radius: 999px; background: var(--wf-primary-cont); color: var(--wf-on-primary-cont);
+    border: none; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+
+  /* Cascading Context Menu + Modal Sheet */
+  .overlay-scrim {
+    position: absolute; inset: 0; background: rgba(0,0,0,0.35); z-index: 30;
+    display: flex; align-items: flex-end; justify-content: center;
+  }
+  .bottom-sheet {
+    width: 100%; background: var(--wf-surface-cont); border-radius: 24px 24px 0 0;
+    padding: 18px 18px 28px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .context-menu {
+    position: absolute; right: 20px; top: 84px; width: 210px; border-radius: 22px;
+    background: var(--wf-surface-cont); padding: 6px; z-index: 35;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.28); border: 1px solid var(--wf-outline-var);
+  }
+  .menu-item {
+    min-height: 44px; padding: 0 12px; border-radius: 14px; display: flex; align-items: center;
+    justify-content: space-between; font-size: 13px; font-weight: 500; cursor: pointer;
+  }
+  .menu-item:hover { background: var(--wf-surface-low); }
+
+  /* Prototype Inspector Panel */
+  .inspector {
+    flex: 1; min-width: 300px; max-width: 440px;
+    background: var(--panel-bg); border: 1px solid var(--panel-border);
+    border-radius: 24px; padding: 20px; display: flex; flex-direction: column; gap: 16px;
+  }
+  .inspector h3 { font-size: 14px; font-weight: 600; color: #a8c7fa; }
+  .insp-group { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--panel-border); }
+  .insp-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .insp-btn {
+    background: #222631; color: var(--text-ui); border: 1px solid var(--panel-border);
+    padding: 7px 12px; border-radius: 10px; font-size: 12px; cursor: pointer;
+  }
+  .insp-btn:hover { border-color: #a8c7fa; }
+  .insp-btn.danger { border-color: #8c1d18; color: #f2b8b5; }
+  .slider-row { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-muted); }
+  .slider-row input { flex: 1; }
+  .toast {
+    position: absolute; bottom: 86px; left: 50%; transform: translateX(-50%);
+    background: #30343d; color: #fff; padding: 8px 14px; border-radius: 999px;
+    font-size: 12px; z-index: 40; white-space: nowrap; box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  }
+</style>
+</head>
+<body data-theme="light">
+
+<header class="studio-bar">
+  <div class="studio-title">
+    <span>WhatsFork — FigCraft Interactive Prototype</span>
+    <span class="stage-badge">Stage 9/15 · Live Clickable &amp; Scrubbable</span>
+  </div>
+  <div class="controls">
+    <button class="seg-btn active" onclick="setTheme('light', this)">Light</button>
+    <button class="seg-btn" onclick="setTheme('dark', this)">Dark</button>
+    <button class="seg-btn" onclick="setTheme('amoled', this)">AMOLED</button>
+  </div>
+</header>
+
+<div class="workspace">
+  <!-- Interactive Phone -->
+  <div class="phone" id="phoneFrame">
+    <div class="status-bar"><span>11:24</span><span id="sbNet">5G · 94%</span></div>
+    <div id="screenHost" style="position:relative; flex:1; overflow:hidden;"></div>
+    <div id="dockHost"></div>
+    <div id="overlayHost"></div>
+    <div id="toastHost"></div>
+    <div class="gesture-pill"></div>
+  </div>
+
+  <!-- Live Prototype Controls & QA Triggers -->
+  <aside class="inspector">
+    <div>
+      <h3>Interactive Prototype Controls</h3>
+      <p style="font-size:12px; color:var(--text-muted); margin-top:4px;">Test every Stage 5 user flow, failure state, 1:1 Predictive Back scrub, and accessibility mode directly on the phone.</p>
+    </div>
+
+    <div class="insp-group">
+      <div style="font-size:12px; font-weight:600;">1. Jump to Flow / Gate</div>
+      <div class="insp-row">
+        <button class="insp-btn" onclick="goGate('risk')">Risk Disclosure</button>
+        <button class="insp-btn" onclick="goGate('link')">8-Digit / QR Linking</button>
+        <button class="insp-btn" onclick="goRoot('chats')">Main Shell (Chats)</button>
+        <button class="insp-btn" onclick="goGate('applock')">App Lock Gate</button>
+      </div>
+    </div>
+
+    <div class="insp-group">
+      <div style="font-size:12px; font-weight:600;">2. Simulate Protocol &amp; Network States</div>
+      <div class="insp-row">
+        <button class="insp-btn" onclick="toggleOffline()">Toggle Offline (<span id="lblOffline">Off</span>)</button>
+        <button class="insp-btn" onclick="trigger405()">Simulate 405 Outdated</button>
+        <button class="insp-btn danger" onclick="triggerLoggedOut()">14-Day LoggedOut</button>
+        <button class="insp-btn" onclick="resetSync()">Replay HistorySync</button>
+      </div>
+    </div>
+
+    <div class="insp-group">
+      <div style="font-size:12px; font-weight:600;">3. Predictive Back 1:1 Scrubber</div>
+      <div class="slider-row">
+        <span>0%</span>
+        <input type="range" id="backScrub" min="0" max="100" value="0" oninput="scrubBack(this.value)" onchange="releaseScrub(this.value)" />
+        <span id="lblScrub">0%</span>
+      </div>
+    </div>
+
+    <div class="insp-group" style="border-bottom:none; padding-bottom:0;">
+      <div style="font-size:12px; font-weight:600;">4. Accessibility Checks (F11)</div>
+      <div class="insp-row">
+        <button class="insp-btn" onclick="toggleFont200()">200% Font Scale (<span id="lblFont">Off</span>)</button>
+        <button class="insp-btn" onclick="toggleReducedMotion()">Reduced Motion (<span id="lblMotion">Off</span>)</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+const state = {
+  route: 'risk', // risk, link, applock, chats, status, settings, chatDetail, search, contacts, settingsSub
+  rootTab: 'chats',
+  riskChecked: false,
+  linkTab: 'code',
+  pairingCode: 'K7M2 - 9P4X',
+  loggedOutBanner: false,
+  offline: false,
+  client405: false,
+  syncProgress: 34,
+  syncCount: 17000,
+  dockCompacted: false,
+  activeChat: 'Alex Rivera',
+  settingsSubTitle: 'Connection Diagnostics',
+  appLockEnabled: true,
+  cacheMb: 142,
+  font200: false,
+  reducedMotion: false,
+  menuOpen: false,
+  reactSubOpen: false,
+  retrySheetMsgId: null,
+  messages: [
+    { id: 1, dir: 'in', text: 'Hey, did the whatsmeow .aar build finish?', time: '10:40 PM', status: 'read', react: '👍 2' },
+    { id: 2, dir: 'in', type: 'undecryptable', text: '🔒 Waiting for encrypted message…', time: '10:41 PM' },
+    { id: 3, dir: 'out', type: 'media', name: 'architecture_diagram.png', size: '1.4 MB', decrypted: false, progress: 0, time: '10:41 PM', status: 'read' },
+    { id: 4, dir: 'out', text: 'Pushing the Room outbox fix now (Edited)', time: '10:42 PM', status: 'failed' },
+    { id: 5, dir: 'sys', text: '📞 Voice call — not supported in WhatsFork' }
+  ]
+};
+
+function showToast(msg) {
+  const host = document.getElementById('toastHost');
+  host.innerHTML = `<div class="toast">${msg}</div>`;
+  setTimeout(() => { host.innerHTML = ''; }, 2000);
+}
+
+function setTheme(theme, btn) {
+  document.body.setAttribute('data-theme', theme);
+  document.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+}
+
+function goGate(g) { state.route = g; state.dockCompacted = false; render(); }
+function goRoot(tab) { state.route = tab; state.rootTab = tab; state.dockCompacted = false; state.menuOpen = false; render(); }
+function openChat(name) { state.activeChat = name; state.route = 'chatDetail'; state.menuOpen = false; render(); }
+function openSub(title) { state.settingsSubTitle = title; state.route = 'settingsSub'; render(); }
+
+function toggleOffline() {
+  state.offline = !state.offline;
+  document.getElementById('lblOffline').textContent = state.offline ? 'On' : 'Off';
+  document.getElementById('sbNet').textContent = state.offline ? 'Offline · 94%' : '5G · 94%';
+  render();
+}
+function trigger405() {
+  state.client405 = !state.client405;
+  goRoot('chats');
+  showToast(state.client405 ? '405 ClientOutdated injected (retries paused)' : 'Protocol restored');
+}
+function triggerLoggedOut() {
+  state.loggedOutBanner = true;
+  goGate('link');
+  showToast('14-Day LoggedOut: Signal wiped, Room preserved');
+}
+function resetSync() {
+  state.syncProgress = 12; state.syncCount = 6000;
+  goRoot('chats');
+  const t = setInterval(() => {
+    state.syncProgress = Math.min(100, state.syncProgress + 22);
+    state.syncCount = Math.min(50000, state.syncCount + 11000);
+    render();
+    if (state.syncProgress >= 100) clearInterval(t);
+  }, 600);
+}
+
+function toggleFont200() {
+  state.font200 = !state.font200;
+  document.getElementById('phoneFrame').classList.toggle('font-200', state.font200);
+  document.getElementById('lblFont').textContent = state.font200 ? 'On' : 'Off';
+}
+function toggleReducedMotion() {
+  state.reducedMotion = !state.reducedMotion;
+  document.getElementById('phoneFrame').classList.toggle('reduced-motion', state.reducedMotion);
+  document.getElementById('lblMotion').textContent = state.reducedMotion ? 'On' : 'Off';
+}
+
+function scrubBack(val) {
+  document.getElementById('lblScrub').textContent = val + '%';
+  const layer = document.querySelector('.screen-layer');
+  if (!layer || ['chats','status','settings','risk','link','applock'].includes(state.route)) return;
+  const p = val / 100;
+  const e = 1 - Math.pow(1 - p, 1.45);
+  layer.style.transform = `translateX(${e * 26}px) scale(${1 - e * 0.11})`;
+  layer.style.borderRadius = `${Math.min(28, e * 32)}px`;
+  layer.style.opacity = p < 0.62 ? (1 - p * 0.12) : Math.max(0, 1 - (p - 0.52) * 2.1);
+}
+function releaseScrub(val) {
+  if (val >= 36) {
+    goRoot(state.rootTab);
+    showToast('Predictive back committed');
+  } else {
+    render();
+  }
+  document.getElementById('backScrub').value = 0;
+  document.getElementById('lblScrub').textContent = '0%';
+}
+
+function sendMsg() {
+  const inp = document.getElementById('msgInput');
+  if (!inp || !inp.value.trim()) return;
+  const id = Date.now();
+  const text = inp.value.trim();
+  const initialStatus = state.offline ? 'failed' : 'pending';
+  state.messages.push({ id, dir: 'out', text, time: 'Now', status: initialStatus });
+  render();
+  if (!state.offline) {
+    setTimeout(() => { const m = state.messages.find(x => x.id === id); if (m) { m.status = 'sent'; render(); } }, 500);
+    setTimeout(() => { const m = state.messages.find(x => x.id === id); if (m) { m.status = 'read'; render(); } }, 1200);
+  }
+}
+
+function decryptMedia(id) {
+  const m = state.messages.find(x => x.id === id);
+  if (!m || m.decrypted) return;
+  const iv = setInterval(() => {
+    m.progress += 35;
+    if (m.progress >= 100) { m.progress = 100; m.decrypted = true; clearInterval(iv); }
+    render();
+  }, 250);
+}
+
+function resolveUndecryptable(id) {
+  const m = state.messages.find(x => x.id === id);
+  if (!m) return;
+  m.type = 'text';
+  m.text = 'Decrypted via retry receipt: Let’s ship Stage 9!';
+  render();
+  showToast('Retry receipt resolved in-place');
+}
+
+function retryFailed(id) {
+  const m = state.messages.find(x => x.id === id);
+  state.retrySheetMsgId = null;
+  if (!m) return;
+  if (state.offline) { m.status = 'pending'; render(); showToast('Queued in outbox (Offline)'); return; }
+  m.status = 'pending'; render();
+  setTimeout(() => { m.status = 'read'; render(); }, 700);
+}
+function deleteFailed(id) {
+  state.messages = state.messages.filter(x => x.id !== id);
+  state.retrySheetMsgId = null;
+  render();
+}
+
+function onListScroll(el) {
+  const shouldCompact = el.scrollTop > 28;
+  if (shouldCompact !== state.dockCompacted) {
+    state.dockCompacted = shouldCompact;
+    const row = document.querySelector('.dock-row');
+    if (row) row.classList.toggle('compacted', shouldCompact);
+  }
+}
+
+function render() {
+  const host = document.getElementById('screenHost');
+  const dock = document.getElementById('dockHost');
+  const overlay = document.getElementById('overlayHost');
+  overlay.innerHTML = '';
+
+  if (state.route === 'applock') {
+    dock.innerHTML = '';
+    host.innerHTML = `
+      <div class="screen-layer" style="padding:24px; justify-content:center; align-items:center; text-align:center; gap:14px;">
+        <div style="font-size:40px;">🔒</div>
+        <div class="app-title">WhatsFork is Locked</div>
+        <div style="font-size:13px; color:var(--wf-on-surface-var);">Authenticate to view your on-device messages</div>
+        <button class="cta-btn" style="margin-top:12px;" onclick="goRoot('chats')">Unlock with Biometrics</button>
+      </div>`;
+    return;
+  }
+
+  if (state.route === 'risk') {
+    dock.innerHTML = '';
+    host.innerHTML = `
+      <div class="screen-layer" style="padding:16px 16px 28px; justify-content:space-between;">
+        <div style="display:flex; flex-direction:column; gap:14px;">
+          <div class="app-title" style="font-size:25px;">Before You Link WhatsFork</div>
+          <div class="banner error">
+            <strong>Unofficial Companion Client (Ban / ToS Risk)</strong>
+            <span>WhatsApp may restrict or ban accounts using unofficial clients. Keys stay on-device, but protocol use is at your own risk.</span>
+          </div>
+          <div class="banner neutral">
+            <strong>What WhatsFork Supports (v1)</strong>
+            <span>✓ On-device Signal E2EE chats &amp; groups</span>
+            <span>✓ Streaming AES-256 media &amp; documents</span>
+            <span>✓ Status updates &amp; inline replies</span>
+            <span style="color:var(--wf-error);">✕ Voice &amp; video calls (unsupported)</span>
+          </div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <label style="display:flex; align-items:center; gap:10px; font-size:13px; cursor:pointer;">
+            <input type="checkbox" ${state.riskChecked ? 'checked' : ''} onchange="state.riskChecked=this.checked; render();" style="width:18px; height:18px;" />
+            <span>I understand the risks and want to continue</span>
+          </label>
+          <button class="cta-btn" ${state.riskChecked ? '' : 'disabled'} onclick="goGate('link')">Continue to Linking</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  if (state.route === 'link') {
+    dock.innerHTML = '';
+    host.innerHTML = `
+      <div class="screen-layer" style="padding:16px 16px 28px; gap:12px; overflow-y:auto;">
+        <div class="app-title" style="font-size:25px;">Link WhatsFork</div>
+        ${state.loggedOutBanner ? `<div class="banner info"><strong>Session expired (&gt;14 days offline)</strong><span>Local Room chat history preserved. Re-link to resume.</span></div>` : ''}
+        <div style="display:grid; grid-template-columns:1fr 1fr; background:var(--wf-surface-low); border-radius:999px; padding:4px; gap:4px;">
+          <div style="text-align:center; padding:9px; border-radius:999px; font-size:12px; font-weight:600; cursor:pointer; ${state.linkTab==='code'?'background:var(--wf-primary-cont);color:var(--wf-on-primary-cont);':''}" onclick="state.linkTab='code'; render();">8-Digit Code</div>
+          <div style="text-align:center; padding:9px; border-radius:999px; font-size:12px; font-weight:600; cursor:pointer; ${state.linkTab==='qr'?'background:var(--wf-primary-cont);color:var(--wf-on-primary-cont);':''}" onclick="state.linkTab='qr'; render();">QR Code</div>
+        </div>
+        ${state.linkTab === 'code' ? `
+          <div style="background:var(--wf-surface-low); border:1px solid var(--wf-outline-var); border-radius:20px; padding:18px; text-align:center;">
+            <div style="font-size:12px; color:var(--wf-on-surface-var); margin-bottom:6px;">Enter on primary WhatsApp</div>
+            <div style="font-size:24px; font-weight:700; letter-spacing:3px; margin-bottom:10px;">${state.pairingCode}</div>
+            <button class="tonal-btn" onclick="showToast('Pairing code copied!')">Copy Code</button>
+          </div>` : `
+          <div style="background:var(--wf-surface-low); border:1px solid var(--wf-outline-var); border-radius:20px; padding:24px; text-align:center;">
+            <div style="width:120px; height:120px; margin:0 auto 10px; background:repeating-conic-gradient(var(--wf-on-surface) 0% 25%, transparent 0% 50%) 50% / 20px 20px; border-radius:12px;"></div>
+            <div style="font-size:12px; color:var(--wf-on-surface-var);">Scan from WhatsApp → Linked Devices</div>
+          </div>`}
+        <button class="cta-btn" onclick="state.loggedOutBanner=false; goRoot('chats'); showToast('Device linked!');">Simulate Link Success</button>
+        ${state.loggedOutBanner ? `<div style="text-align:center; font-size:12px; color:var(--wf-error); font-weight:600; cursor:pointer; padding:6px;" onclick="showToast('Room archive cleared')">Clear local history</div>` : ''}
+      </div>`;
+    return;
+  }
+
+  // Root Dock Helper (Google Photos Reference Pill)
+  function renderRootDock(active) {
+    const fabIcon = active === 'chats' ? '+' : active === 'status' ? '✎' : '';
+    const fabAction = active === 'chats' ? "state.route='contacts'; render();" : "showToast('Opening Status Composer')";
+    dock.innerHTML = `
+      <div class="dock-area">
+        <div class="dock-row ${state.dockCompacted ? 'compacted' : ''}" style="${fabIcon ? '' : 'width:276px;'}">
+          <div class="dock-rail">
+            <div class="dock-tab ${active==='chats'?'active':''}" onclick="goRoot('chats')"><span class="tab-ico">💬</span><span>Chats</span></div>
+            <div class="dock-tab ${active==='status'?'active':''}" onclick="goRoot('status')"><span class="tab-ico">⭕</span><span>Status</span></div>
+            <div class="dock-tab ${active==='settings'?'active':''}" onclick="goRoot('settings')"><span class="tab-ico">⚙</span><span>Settings</span></div>
+          </div>
+          ${fabIcon ? `<div class="dock-circle-btn" onclick="${fabAction}">${fabIcon}</div>` : ''}
+        </div>
+      </div>`;
+  }
+
+  if (state.route === 'chats') {
+    const dotClass = state.client405 ? 'err' : state.offline ? 'warn' : '';
+    const dotLabel = state.client405 ? '405' : state.offline ? 'Offline' : 'Live';
+    host.innerHTML = `
+      <div class="screen-layer">
+        <div class="top-chrome">
+          <span class="app-title">WhatsFork</span>
+          <div class="pill-group">
+            <div class="icon-pill" onclick="openSub('Connection Diagnostics')"><span class="conn-dot ${dotClass}"></span><span>${dotLabel}</span></div>
+            <div class="icon-pill" onclick="state.route='search'; render();">🔍</div>
+          </div>
+        </div>
+        <div class="screen-body" onscroll="onListScroll(this)">
+          ${state.client405 ? `<div class="banner error" onclick="openSub('Connection Diagnostics')" style="cursor:pointer;"><strong>Protocol update required (405)</strong><span>Update WhatsFork .aar to reconnect. Backoff paused.</span></div>` : ''}
+          ${state.syncProgress < 100 ? `
+            <div class="banner info">
+              <div style="display:flex; justify-content:space-between; font-weight:600;"><span>Syncing messages…</span><span>${state.syncCount.toLocaleString()} / 50,000</span></div>
+              <div style="height:4px; border-radius:999px; background:var(--wf-surface-high); overflow:hidden;"><div style="height:100%; width:${state.syncProgress}%; background:var(--wf-primary);"></div></div>
+            </div>` : ''}
+          <div class="chat-row" onclick="openChat('Alex Rivera')">
+            <div class="avatar">AR</div>
+            <div class="chat-meta">
+              <div class="chat-top"><span class="chat-name">Alex Rivera</span><span class="chat-time">10:42 PM</span></div>
+              <div class="chat-sub"><span class="chat-preview"><span class="tick-read">✓✓</span> ${state.messages[state.messages.length-1].text}</span><span class="unread-badge">2</span></div>
+            </div>
+          </div>
+          <div class="chat-row" onclick="openChat('Design Team')">
+            <div class="avatar">DT</div>
+            <div class="chat-meta">
+              <div class="chat-top"><span class="chat-name">Design Team</span><span class="chat-time">9:15 PM</span></div>
+              <div class="chat-sub"><span class="chat-preview">📌 Maya: Updated the M3 tokens</span><span>🔇</span></div>
+            </div>
+          </div>
+          <div class="chat-row" onclick="openChat('+1 555-0199')">
+            <div class="avatar">+1</div>
+            <div class="chat-meta">
+              <div class="chat-top"><span class="chat-name">+1 555-0199</span><span class="chat-time">Yesterday</span></div>
+              <div class="chat-sub"><span class="chat-preview">⏱ Queued in outbox…</span></div>
+            </div>
+          </div>
+          <div class="chat-row" onclick="showToast('Archived Chats (3)')">
+            <div class="avatar" style="background:var(--wf-surface-low); color:var(--wf-on-surface-var);">🗄</div>
+            <div class="chat-meta"><div class="chat-top"><span class="chat-name">Archived Chats</span><span class="chat-time">3</span></div></div>
+          </div>
+        </div>
+      </div>`;
+    renderRootDock('chats');
+    return;
+  }
+
+  if (state.route === 'chatDetail') {
+    const msgsHtml = state.messages.map(m => {
+      if (m.dir === 'sys') return `<div class="system-pill">${m.text}</div>`;
+      if (m.type === 'undecryptable') {
+        return `<div class="bubble-wrap in"><div class="bubble in undecryptable" onclick="resolveUndecryptable(${m.id})">${m.text}<div class="bubble-foot"><span>${m.time} · Tap to simulate retry</span></div></div></div>`;
+      }
+      if (m.type === 'media') {
+        return `<div class="bubble-wrap out"><div class="bubble out" onclick="decryptMedia(${m.id})">
+          <div style="width:196px; height:100px; border-radius:14px; background:var(--wf-surface-high); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; font-size:11px;">
+            <span>🖼 ${m.name}</span>
+            ${m.decrypted ? `<span style="color:var(--wf-connected); font-weight:600;">✓ Decrypted in Coil cache</span>` :
+              m.progress > 0 ? `<span>Decrypting… ${m.progress}%</span>` : `<span class="tonal-btn">↓ Decrypt ${m.size}</span>`}
+          </div>
+          <div class="bubble-foot"><span>${m.time}</span><span class="tick-read">✓✓</span></div>
+        </div></div>`;
+      }
+      const tick = m.dir === 'out' ? (
+        m.status === 'failed' ? `<span class="tick-err">! Tap to retry</span>` :
+        m.status === 'pending' ? `<span>⏱</span>` :
+        m.status === 'sent' ? `<span>✓</span>` : `<span class="tick-read">✓✓</span>`
+      ) : '';
+      const clickHandler = m.status === 'failed' ? `state.retrySheetMsgId=${m.id}; render();` : `state.menuOpen=true; render();`;
+      return `<div class="bubble-wrap ${m.dir}">
+        <div class="bubble ${m.dir}" onclick="${clickHandler}">${m.text}<div class="bubble-foot"><span>${m.time}</span>${tick}</div></div>
+        ${m.react ? `<div class="reaction-pill">${m.react}</div>` : ''}
+      </div>`;
+    }).join('');
+
+    host.innerHTML = `
+      <div class="screen-layer">
+        <div class="top-chrome">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <div class="avatar" style="width:36px; height:36px; font-size:13px;">${state.activeChat.slice(0,2).toUpperCase()}</div>
+            <div><div style="font-size:15px; font-weight:600;">${state.activeChat}</div><div style="font-size:11px; color:var(--wf-connected);">${state.offline ? 'Offline' : 'Online'}</div></div>
+          </div>
+          <div class="icon-pill" onclick="state.menuOpen=!state.menuOpen; render();">⋮</div>
+        </div>
+        <div class="screen-body" style="padding-bottom:142px;">
+          <div class="system-pill">Today</div>
+          ${msgsHtml}
+        </div>
+        <div class="composer-bar">
+          <input id="msgInput" class="composer-input" placeholder="Message…" onkeydown="if(event.key==='Enter') sendMsg();" />
+          <button class="send-btn" onclick="sendMsg()">↑</button>
+        </div>
+      </div>`;
+
+    dock.innerHTML = `
+      <div class="dock-area">
+        <div class="dock-row">
+          <div class="cap-circle" onclick="goRoot('chats')">←</div>
+          <div class="cap-center">Chats / ${state.activeChat}</div>
+          <div class="cap-circle" onclick="state.menuOpen=!state.menuOpen; render();">⋮</div>
+        </div>
+      </div>`;
+
+    if (state.retrySheetMsgId) {
+      overlay.innerHTML = `
+        <div class="overlay-scrim" onclick="state.retrySheetMsgId=null; render();">
+          <div class="bottom-sheet" onclick="event.stopPropagation()">
+            <div style="font-size:16px; font-weight:600;">Message failed to send</div>
+            <div style="font-size:13px; color:var(--wf-on-surface-var);">Retry sending or remove from local outbox.</div>
+            <button class="cta-btn" onclick="retryFailed(${state.retrySheetMsgId})">Retry Send</button>
+            <button class="tonal-btn" style="background:var(--wf-error-cont); color:var(--wf-on-error-cont); width:100%;" onclick="deleteFailed(${state.retrySheetMsgId})">Delete Message</button>
+          </div>
+        </div>`;
+    } else if (state.menuOpen) {
+      overlay.innerHTML = `
+        <div class="overlay-scrim" style="background:transparent;" onclick="state.menuOpen=false; state.reactSubOpen=false; render();">
+          <div class="context-menu" onclick="event.stopPropagation()">
+            <div class="menu-item" onclick="state.reactSubOpen=!state.reactSubOpen; render();"><span>React</span><span>${state.reactSubOpen ? '⌄' : '›'}</span></div>
+            ${state.reactSubOpen ? `<div style="display:flex; justify-content:space-around; padding:6px; background:var(--wf-surface-low); border-radius:14px; margin:2px 0;">
+              <span style="cursor:pointer; font-size:18px;" onclick="state.menuOpen=false; showToast('Reacted 👍'); render();">👍</span>
+              <span style="cursor:pointer; font-size:18px;" onclick="state.menuOpen=false; showToast('Reacted ❤️'); render();">❤️</span>
+              <span style="cursor:pointer; font-size:18px;" onclick="state.menuOpen=false; showToast('Reacted 😂'); render();">😂</span>
+              <span style="cursor:pointer; font-size:18px;" onclick="state.menuOpen=false; showToast('Reacted 🔥'); render();">🔥</span>
+            </div>` : ''}
+            <div class="menu-item" onclick="state.menuOpen=false; showToast('Copied text'); render();"><span>Copy</span><span></span></div>
+            <div class="menu-item" onclick="state.menuOpen=false; showToast('Chat muted'); render();"><span>Mute Notifications</span><span></span></div>
+          </div>
+        </div>`;
+    }
+    return;
+  }
+
+  if (state.route === 'status') {
+    host.innerHTML = `
+      <div class="screen-layer">
+        <div class="top-chrome"><span class="app-title">Status</span><div class="icon-pill">⋮</div></div>
+        <div class="screen-body">
+          <div class="chat-row" onclick="showToast('Status Composer')"><div class="avatar">+</div><div class="chat-meta"><div class="chat-top"><span class="chat-name">My Status</span></div><div class="chat-sub"><span>Tap to add status update</span></div></div></div>
+          <div class="section-hdr">Recent Updates</div>
+          <div class="chat-row" onclick="showToast('Viewing Alex Rivera status')"><div class="avatar ring-new">AR</div><div class="chat-meta"><div class="chat-top"><span class="chat-name">Alex Rivera</span></div><div class="chat-sub"><span>12 minutes ago</span></div></div></div>
+          <div class="section-hdr">Viewed Updates</div>
+          <div class="chat-row" onclick="showToast('Viewing Samira K. status')"><div class="avatar ring-seen">SK</div><div class="chat-meta"><div class="chat-top"><span class="chat-name">Samira K.</span></div><div class="chat-sub"><span>4 hours ago</span></div></div></div>
+        </div>
+      </div>`;
+    renderRootDock('status');
+    return;
+  }
+
+  if (state.route === 'settings') {
+    host.innerHTML = `
+      <div class="screen-layer">
+        <div class="top-chrome"><span class="app-title">Settings</span></div>
+        <div class="screen-body">
+          <div class="section-hdr">Connection &amp; Protocol</div>
+          <div class="pill-stack">
+            <div class="setting-row single" onclick="openSub('Connection Diagnostics')">
+              <div><div class="setting-title">Connection Diagnostics</div><div class="setting-sub" style="color:${state.client405?'var(--wf-error)':'var(--wf-connected)'};">● ${state.client405?'405 Update Required':'Connected · whatsmeow v0.x'}</div></div><span>›</span>
+            </div>
+          </div>
+          <div class="section-hdr">Notifications &amp; Privacy</div>
+          <div class="pill-stack">
+            <div class="setting-row" onclick="openSub('Notifications')"><div><div class="setting-title">Messages &amp; Background Channel</div><div class="setting-sub">Lock screen: Sender only</div></div><span>›</span></div>
+            <div class="setting-row" onclick="state.appLockEnabled=!state.appLockEnabled; render();"><div><div class="setting-title">Biometric App Lock</div><div class="setting-sub">FLAG_SECURE enabled</div></div><span style="color:var(--wf-primary); font-weight:700;">${state.appLockEnabled?'ON':'OFF'}</span></div>
+          </div>
+          <div class="section-hdr">Storage &amp; Risks</div>
+          <div class="pill-stack">
+            <div class="setting-row" onclick="state.cacheMb=0; render(); showToast('Decrypted cache cleared');"><div><div class="setting-title">Clear Decrypted Media Cache</div><div class="setting-sub">${state.cacheMb} MB used</div></div><span>🗑</span></div>
+            <div class="setting-row" onclick="openSub('Supported Features & Risks')"><div><div class="setting-title">Supported Features &amp; Ban Risks</div></div><span>›</span></div>
+          </div>
+        </div>
+      </div>`;
+    renderRootDock('settings');
+    return;
+  }
+
+  if (state.route === 'settingsSub' || state.route === 'search' || state.route === 'contacts') {
+    const title = state.route === 'search' ? 'Search Chats' : state.route === 'contacts' ? 'New Chat' : state.settingsSubTitle;
+    host.innerHTML = `
+      <div class="screen-layer">
+        <div class="top-chrome"><span class="app-title">${title}</span></div>
+        <div class="screen-body">
+          ${state.route === 'contacts' ? `
+            <div class="chat-row" onclick="openChat('Maya Lin')"><div class="avatar">ML</div><div class="chat-meta"><div class="chat-name">Maya Lin</div><div class="chat-sub">+1 555-0142</div></div></div>
+            <div class="chat-row" onclick="openChat('Alex Rivera')"><div class="avatar">AR</div><div class="chat-meta"><div class="chat-name">Alex Rivera</div><div class="chat-sub">+1 555-0108</div></div></div>` :
+            `<div class="banner neutral"><strong>${title}</strong><span>Interactive sub-screen verified. Use ← in bottom dock or Predictive Back scrubber to return.</span></div>`}
+        </div>
+      </div>`;
+    dock.innerHTML = `
+      <div class="dock-area">
+        <div class="dock-row">
+          <div class="cap-circle" onclick="goRoot('${state.rootTab}')">←</div>
+          <div class="cap-center">${title}</div>
+          <div class="cap-circle" onclick="showToast('More options')">⋮</div>
+        </div>
+      </div>`;
+  }
+}
+
+render();
+</script>
+</body>
+</html>

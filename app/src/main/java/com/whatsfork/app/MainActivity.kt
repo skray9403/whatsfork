@@ -1,0 +1,72 @@
+package com.whatsfork.app
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import com.whatsfork.app.service.WhatsForkForegroundService
+import com.whatsfork.app.ui.WhatsForkApp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+class MainActivity : FragmentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+
+        val app = application as WhatsForkApplication
+
+        lifecycleScope.launch {
+            val prefs = app.prefsRepository.preferences.first()
+            if (prefs.appLockEnabled) {
+                window.setFlags(
+                    WindowManager.LayoutParams.FLAG_SECURE,
+                    WindowManager.LayoutParams.FLAG_SECURE
+                )
+            }
+            if (prefs.isLinked) {
+                runCatching {
+                    startForegroundService(Intent(this@MainActivity, WhatsForkForegroundService::class.java))
+                }
+            }
+        }
+
+        setContent {
+            WhatsForkApp(
+                app = app,
+                onBiometricUnlockRequest = { onUnlocked ->
+                    promptBiometricUnlock(onUnlocked)
+                }
+            )
+        }
+    }
+
+    private fun promptBiometricUnlock(onUnlocked: () -> Unit) {
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    onUnlocked()
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock WhatsFork")
+            .setSubtitle("Authenticate to access encrypted chats")
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            .build()
+        prompt.authenticate(info)
+    }
+}

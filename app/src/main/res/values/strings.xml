@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">WhatsFork</string>
+    <string name="channel_connection_name">Background Connection</string>
+    <string name="channel_connection_desc">Keeps WhatsFork connected for incoming encrypted messages without polling.</string>
+    <string name="channel_messages_name">Messages</string>
+    <string name="channel_messages_desc">Incoming WhatsApp message notifications with inline reply.</string>
+</resources>

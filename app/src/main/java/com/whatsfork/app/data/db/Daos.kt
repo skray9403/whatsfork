@@ -1,0 +1,112 @@
+package com.whatsfork.app.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ChatDao {
+    @Query("SELECT * FROM chats WHERE isArchived = 0 ORDER BY isPinned DESC, lastMessageTimestampMs DESC")
+    fun observeActiveChats(): Flow<List<ChatEntity>>
+
+    @Query("SELECT * FROM chats WHERE isArchived = 1 ORDER BY lastMessageTimestampMs DESC")
+    fun observeArchivedChats(): Flow<List<ChatEntity>>
+
+    @Query("SELECT COUNT(*) FROM chats WHERE isArchived = 1")
+    fun observeArchivedCount(): Flow<Int>
+
+    @Query("SELECT * FROM chats WHERE jid = :jid LIMIT 1")
+    fun observeChat(jid: String): Flow<ChatEntity?>
+
+    @Query("SELECT * FROM chats WHERE displayName LIKE '%' || :query || '%' OR lastMessagePreview LIKE '%' || :query || '%' ORDER BY lastMessageTimestampMs DESC")
+    fun searchChats(query: String): Flow<List<ChatEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertChats(chats: List<ChatEntity>)
+
+    @Query("UPDATE chats SET isArchived = :archived WHERE jid = :jid")
+    suspend fun setArchived(jid: String, archived: Boolean)
+
+    @Query("UPDATE chats SET isMuted = :muted WHERE jid = :jid")
+    suspend fun setMuted(jid: String, muted: Boolean)
+
+    @Query("UPDATE chats SET unreadCount = 0 WHERE jid = :jid")
+    suspend fun clearUnread(jid: String)
+
+    @Query("DELETE FROM chats")
+    suspend fun deleteAllChats()
+}
+
+@Dao
+interface MessageDao {
+    @Query("SELECT * FROM messages WHERE chatJid = :chatJid ORDER BY timestampMs DESC")
+    fun observeMessagesForChat(chatJid: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE body LIKE '%' || :query || '%' ORDER BY timestampMs DESC LIMIT 50")
+    fun searchMessages(query: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE outboxStatus = 'PENDING' ORDER BY timestampMs ASC")
+    suspend fun getPendingOutbox(): List<MessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMessage(message: MessageEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertHistoryBatch(messages: List<MessageEntity>)
+
+    @Transaction
+    suspend fun insertHistoryChunk(chats: List<ChatEntity>, messages: List<MessageEntity>) {
+        // 500-message Room transaction chunking to avoid UI freezes and OOM
+        for (chat in chats) {
+            upsertChatsInternal(listOf(chat))
+        }
+        messages.chunked(500).forEach { chunk ->
+            insertHistoryBatch(chunk)
+        }
+    }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun upsertChatsInternal(chats: List<ChatEntity>)
+
+    @Query("UPDATE messages SET outboxStatus = :status, serverMsgId = COALESCE(:serverId, serverMsgId) WHERE clientMsgId = :clientMsgId")
+    suspend fun updateOutboxStatus(clientMsgId: String, status: OutboxStatus, serverId: String? = null)
+
+    @Query("UPDATE messages SET outboxStatus = :status WHERE serverMsgId IN (:serverIds)")
+    suspend fun updateReceiptByServerIds(serverIds: List<String>, status: OutboxStatus)
+
+    @Query("UPDATE messages SET isUndecryptable = 0, undecryptableTimedOut = 0, body = :resolvedBody WHERE clientMsgId = :msgId")
+    suspend fun resolveUndecryptable(msgId: String, resolvedBody: String)
+
+    @Query("UPDATE messages SET undecryptableTimedOut = 1 WHERE clientMsgId = :msgId AND isUndecryptable = 1")
+    suspend fun markUndecryptableTimedOut(msgId: String)
+
+    @Query("UPDATE messages SET reactionSummary = :emoji WHERE clientMsgId = :msgId")
+    suspend fun setReaction(msgId: String, emoji: String)
+
+    @Query("UPDATE messages SET isDeleted = 1, body = 'This message was deleted' WHERE clientMsgId = :msgId")
+    suspend fun markDeleted(msgId: String)
+
+    @Query("DELETE FROM messages WHERE clientMsgId = :msgId")
+    suspend fun deleteMessage(msgId: String)
+
+    @Query("DELETE FROM messages")
+    suspend fun deleteAllMessages()
+}
+
+@Dao
+interface StatusDao {
+    @Query("SELECT * FROM status_updates ORDER BY isMine DESC, isViewed ASC, timestampMs DESC")
+    fun observeStatuses(): Flow<List<StatusEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStatuses(items: List<StatusEntity>)
+
+    @Query("UPDATE status_updates SET isViewed = 1 WHERE id = :id")
+    suspend fun markViewed(id: String)
+
+    @Query("DELETE FROM status_updates")
+    suspend fun deleteAllStatuses()
+}
