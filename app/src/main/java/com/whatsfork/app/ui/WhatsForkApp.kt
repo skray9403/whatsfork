@@ -51,6 +51,7 @@ import com.whatsfork.app.ui.screens.SettingsSubRoute
 import com.whatsfork.app.ui.screens.StatusComposerScreen
 import com.whatsfork.app.ui.screens.StatusRoot
 import com.whatsfork.app.ui.screens.StatusViewerOverlay
+import com.whatsfork.app.ui.screens.StorageSettingsScreen
 import com.whatsfork.app.ui.theme.WhatsForkTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
