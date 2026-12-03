@@ -15,6 +15,7 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -159,23 +160,44 @@ func SendCommand(commandBytes []byte) ([]byte, error) {
 	ctx := context.Background()
 	switch cmd.Type {
 	case "START_LOGIN_QR":
-		qrChan, _ := cli.GetQRChannel(ctx)
-		go func() {
-			for item := range qrChan {
-				if item.Event == "code" {
-					emit("QR_CODE", map[string]any{"code": item.Code})
-				} else if item.Event == "success" {
-					emit("LINK_SUCCESS", map[string]any{})
-				}
-			}
-		}()
-		return []byte(`{"ok":true}`), cli.Connect()
-
-	case "START_LOGIN_CODE":
-		if err := cli.Connect(); err != nil {
+		qrChan, err := cli.GetQRChannel(ctx)
+		if err != nil && !errors.Is(err, whatsmeow.ErrQRStoreContainsID) {
 			return nil, err
 		}
-		code, err := cli.PairPhone(ctx, cmd.PhoneNumber, true, whatsmeow.PairClientChrome, "WhatsFork (Android)")
+		if qrChan != nil {
+			go func() {
+				for item := range qrChan {
+					if item.Event == "code" {
+						emit("QR_CODE", map[string]any{"code": item.Code})
+					} else if item.Event == "success" {
+						emit("LINK_SUCCESS", map[string]any{})
+					}
+				}
+			}()
+		}
+		if !cli.IsConnected() {
+			if err := cli.Connect(); err != nil {
+				return nil, err
+			}
+		}
+		return []byte(`{"ok":true}`), nil
+
+	case "START_LOGIN_CODE":
+		cleanPhone := strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, cmd.PhoneNumber)
+		if len(cleanPhone) < 7 {
+			return nil, errors.New("enter a valid phone number with country code")
+		}
+		if !cli.IsConnected() {
+			if err := cli.Connect(); err != nil {
+				return nil, err
+			}
+		}
+		code, err := cli.PairPhone(ctx, cleanPhone, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
 		if err != nil {
 			return nil, err
 		}
