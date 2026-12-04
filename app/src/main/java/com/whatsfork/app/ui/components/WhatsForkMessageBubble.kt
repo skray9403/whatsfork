@@ -64,6 +64,7 @@ fun WhatsForkMessageBubble(
     onUndecryptableTap: () -> Unit,
     onMediaTap: () -> Unit,
     isPlayingVoice: Boolean = false,
+    quotedMessage: MessageEntity? = null,
     modifier: Modifier = Modifier
 ) {
     val semantics = LocalWhatsForkSemantics.current
@@ -148,6 +149,33 @@ fun WhatsForkMessageBubble(
             contentColor = contentColor
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (message.replyToMsgId != null) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(
+                                text = quotedMessage?.senderName ?: "Replied message",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = quotedMessage?.body ?: "Original message",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
                 if (hasMedia && effectiveLabel != null) {
                     val isImage = message.mediaType == "image" || message.mediaType == "sticker"
                     val isVoice = message.mediaType == "voice" || message.mediaType == "audio"

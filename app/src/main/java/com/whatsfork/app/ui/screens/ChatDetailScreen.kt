@@ -36,7 +36,10 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Reply
 import androidx.compose.material.icons.rounded.Send
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,20 +83,26 @@ import java.io.File
 fun ChatDetailScreen(
     chat: ChatEntity?,
     messages: List<MessageEntity>,
-    onSendMessage: (String) -> Unit,
+    onSendMessage: (String, MessageEntity?) -> Unit,
+    onEditMessage: (String, String) -> Unit,
     onSendMedia: (Uri, String) -> Unit,
     onSendVoiceNote: (File, Int, String) -> Unit,
     onRetryFailed: (MessageEntity) -> Unit,
     onDeleteMessage: (String) -> Unit,
+    onRevokeMessage: (String) -> Unit,
     onReactMessage: (String, String) -> Unit,
+    onTypingChange: (Boolean) -> Unit,
     onRetryUndecryptable: (MessageEntity) -> Unit,
     onOpenMedia: (MessageEntity) -> Unit,
     onOpenChatInfo: () -> Unit,
     onBack: () -> Unit,
+    typingState: String? = null,
     showBackPill: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var draftText by remember { mutableStateOf("") }
+    var replyingToMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var editingMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var selectedContextMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var failedSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showAttachSheet by remember { mutableStateOf(false) }
@@ -110,6 +119,25 @@ fun ChatDetailScreen(
         onDispose {
             recorder.stopAndDiscard()
             voicePlayer.stop()
+        }
+    }
+
+    LaunchedEffect(draftText) {
+        if (draftText.isNotBlank() && editingMsg == null) {
+            onTypingChange(true)
+            delay(3_000L)
+            onTypingChange(false)
+        } else {
+            onTypingChange(false)
+        }
+    }
+
+    val messageLookup = remember(messages) {
+        buildMap {
+            messages.forEach { m ->
+                put(m.clientMsgId, m)
+                m.serverMsgId?.let { put(it, m) }
+            }
         }
     }
 
@@ -165,9 +193,14 @@ fun ChatDetailScreen(
             .fillMaxSize()
             .imePadding()
     ) {
+        val headerSubtitle = when {
+            typingState?.contains("recording") == true -> "recording audio…"
+            typingState != null -> "typing…"
+            else -> chat?.phoneNumber
+        }
         FloatingPillHeader(
             title = chat?.displayName ?: "Chat",
-            subtitle = chat?.phoneNumber,
+            subtitle = headerSubtitle,
             leadingIcon = if (showBackPill) Icons.Rounded.ArrowBack else null,
             onLeadingClick = if (showBackPill) onBack else null,
             trailingContent = {
@@ -228,6 +261,7 @@ fun ChatDetailScreen(
                         isClusteredTop = clusteredTop,
                         isClusteredBottom = clusteredBottom,
                         isPlayingVoice = playingMsgId == msg.clientMsgId,
+                        quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
                         onBubbleTapOrLongPress = { selectedContextMsg = msg },
                         onFailedTap = { failedSheetMsg = msg },
                         onUndecryptableTap = { onRetryUndecryptable(msg) },
@@ -243,6 +277,63 @@ fun ChatDetailScreen(
                             }
                         }
                     )
+                }
+            }
+        }
+
+        // Active Reply or Edit banner above composer
+        val activeBannerMsg = editingMsg ?: replyingToMsg
+        if (activeBannerMsg != null) {
+            val isEditing = editingMsg != null
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isEditing) Icons.Rounded.Edit else Icons.Rounded.Reply,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isEditing) "Editing message" else "Replying to ${activeBannerMsg.senderName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = activeBannerMsg.body,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (isEditing) {
+                                editingMsg = null
+                                draftText = ""
+                            } else {
+                                replyingToMsg = null
+                            }
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
@@ -366,7 +457,15 @@ fun ChatDetailScreen(
                         if (hasText) {
                             val trimmed = draftText.trim()
                             if (trimmed.isNotEmpty()) {
-                                onSendMessage(trimmed)
+                                val targetEdit = editingMsg
+                                if (targetEdit != null) {
+                                    onEditMessage(targetEdit.clientMsgId, trimmed)
+                                    editingMsg = null
+                                } else {
+                                    onSendMessage(trimmed, replyingToMsg)
+                                    replyingToMsg = null
+                                }
+                                onTypingChange(false)
                                 draftText = ""
                             }
                         } else {
@@ -442,13 +541,25 @@ fun ChatDetailScreen(
     selectedContextMsg?.let { msg ->
         CascadingMessageContextMenu(
             caption = msg.senderName,
+            canEdit = msg.fromMe && !msg.isDeleted && msg.mediaType == null,
+            canRevoke = msg.fromMe && !msg.isDeleted,
             onDismiss = { selectedContextMsg = null },
+            onReply = {
+                editingMsg = null
+                replyingToMsg = msg
+            },
+            onEdit = {
+                replyingToMsg = null
+                editingMsg = msg
+                draftText = msg.body
+            },
             onReact = { emoji -> onReactMessage(msg.clientMsgId, emoji) },
             onCopy = {
                 clipboard.setText(AnnotatedString(msg.body))
                 Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
             },
-            onDelete = { onDeleteMessage(msg.clientMsgId) }
+            onDelete = { onDeleteMessage(msg.clientMsgId) },
+            onRevokeForEveryone = { onRevokeMessage(msg.clientMsgId) }
         )
     }
 

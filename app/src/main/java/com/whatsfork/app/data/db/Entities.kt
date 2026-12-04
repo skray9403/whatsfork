@@ -1,6 +1,7 @@
 package com.whatsfork.app.data.db
 
 import androidx.room.Entity
+import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -89,4 +90,11 @@ data class MessageRemovalEntity(
     @PrimaryKey val msgId: String,
     val chatJid: String,
     val removedAtMs: Long
+)
+
+@Fts4(contentEntity = MessageEntity::class)
+@Entity(tableName = "messages_fts")
+data class MessageFtsEntity(
+    val body: String,
+    val senderName: String
 )

@@ -60,6 +60,14 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE body LIKE '%' || :query || '%' ORDER BY timestampMs DESC LIMIT 50")
     fun searchMessages(query: String): Flow<List<MessageEntity>>
 
+    @Query(
+        "SELECT messages.* FROM messages " +
+            "JOIN messages_fts ON messages.rowid = messages_fts.rowid " +
+            "WHERE messages_fts MATCH :ftsQuery " +
+            "ORDER BY messages.timestampMs DESC LIMIT 50"
+    )
+    fun searchMessagesFts(ftsQuery: String): Flow<List<MessageEntity>>
+
     @Query("SELECT * FROM messages WHERE outboxStatus = 'PENDING' ORDER BY timestampMs ASC")
     suspend fun getPendingOutbox(): List<MessageEntity>
 

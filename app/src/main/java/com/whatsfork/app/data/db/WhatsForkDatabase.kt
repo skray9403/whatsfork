@@ -22,11 +22,12 @@ class Converters {
     entities = [
         ChatEntity::class,
         MessageEntity::class,
+        MessageFtsEntity::class,
         StatusEntity::class,
         LidMappingEntity::class,
         MessageRemovalEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -71,6 +72,34 @@ abstract class WhatsForkDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS `messages_fts` USING FTS4(" +
+                        "`body` TEXT NOT NULL, `senderName` TEXT NOT NULL, content=`messages`)"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_messages_fts_BEFORE_UPDATE " +
+                        "BEFORE UPDATE ON `messages` BEGIN DELETE FROM `messages_fts` WHERE `docid`=OLD.`rowid`; END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_messages_fts_BEFORE_DELETE " +
+                        "BEFORE DELETE ON `messages` BEGIN DELETE FROM `messages_fts` WHERE `docid`=OLD.`rowid`; END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_messages_fts_AFTER_UPDATE " +
+                        "AFTER UPDATE ON `messages` BEGIN INSERT INTO `messages_fts`(`docid`, `body`, `senderName`) " +
+                        "VALUES (NEW.`rowid`, NEW.`body`, NEW.`senderName`); END"
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_messages_fts_AFTER_INSERT " +
+                        "AFTER INSERT ON `messages` BEGIN INSERT INTO `messages_fts`(`docid`, `body`, `senderName`) " +
+                        "VALUES (NEW.`rowid`, NEW.`body`, NEW.`senderName`); END"
+                )
+                db.execSQL("INSERT INTO `messages_fts`(`messages_fts`) VALUES('rebuild')")
+            }
+        }
+
         @Volatile
         private var INSTANCE: WhatsForkDatabase? = null
 
@@ -81,7 +110,7 @@ abstract class WhatsForkDatabase : RoomDatabase() {
                     WhatsForkDatabase::class.java,
                     "whatsfork_archive.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

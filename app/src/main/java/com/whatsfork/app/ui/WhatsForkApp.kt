@@ -88,6 +88,7 @@ fun WhatsForkApp(
     val historySync by app.syncRepository.historySyncState.collectAsState()
     val connectionState by app.syncRepository.connectionState.collectAsState()
     val contacts by app.syncRepository.contacts.collectAsState()
+    val typingByChat by app.syncRepository.typingByChat.collectAsState()
 
     var unlockedThisSession by remember { mutableStateOf(false) }
     var pairingCode by remember { mutableStateOf<String?>(null) }
@@ -248,8 +249,20 @@ fun WhatsForkApp(
                                                     chat = chat,
                                                     messages = msgs,
                                                     showBackPill = false,
-                                                    onSendMessage = { text ->
-                                                        scope.launch { app.syncRepository.enqueueOutgoingMessage(selectedJid, text) }
+                                                    typingState = typingByChat[selectedJid],
+                                                    onSendMessage = { text, replyTo ->
+                                                        scope.launch {
+                                                            app.syncRepository.enqueueOutgoingMessage(
+                                                                chatJid = selectedJid,
+                                                                text = text,
+                                                                replyToMsgId = replyTo?.serverMsgId ?: replyTo?.clientMsgId,
+                                                                replyToSender = replyTo?.senderJid,
+                                                                replyToText = replyTo?.body
+                                                            )
+                                                        }
+                                                    },
+                                                    onEditMessage = { id, newText ->
+                                                        scope.launch { app.syncRepository.editMessage(selectedJid, id, newText) }
                                                     },
                                                     onSendMedia = { uri, kind ->
                                                         scope.launch { app.syncRepository.enqueueOutgoingMedia(selectedJid, uri, kind) }
@@ -261,10 +274,16 @@ fun WhatsForkApp(
                                                         scope.launch { app.syncRepository.retryFailedMessage(m) }
                                                     },
                                                     onDeleteMessage = { id ->
-                                                        scope.launch { app.syncRepository.deleteMessage(id) }
+                                                        scope.launch { app.syncRepository.deleteMessage(id, revokeForEveryone = false) }
+                                                    },
+                                                    onRevokeMessage = { id ->
+                                                        scope.launch { app.syncRepository.deleteMessage(id, revokeForEveryone = true) }
                                                     },
                                                     onReactMessage = { id, emoji ->
                                                         scope.launch { app.syncRepository.reactToMessage(selectedJid, id, emoji) }
+                                                    },
+                                                    onTypingChange = { composing ->
+                                                        scope.launch { app.syncRepository.sendTyping(selectedJid, composing) }
                                                     },
                                                     onRetryUndecryptable = { _ ->
                                                         app.bridge.sendCommand("RECONNECT_NETWORK")
@@ -291,8 +310,20 @@ fun WhatsForkApp(
                                 ChatDetailScreen(
                                     chat = chat,
                                     messages = msgs,
-                                    onSendMessage = { text ->
-                                        scope.launch { app.syncRepository.enqueueOutgoingMessage(currentRoute.chatJid, text) }
+                                    typingState = typingByChat[currentRoute.chatJid],
+                                    onSendMessage = { text, replyTo ->
+                                        scope.launch {
+                                            app.syncRepository.enqueueOutgoingMessage(
+                                                chatJid = currentRoute.chatJid,
+                                                text = text,
+                                                replyToMsgId = replyTo?.serverMsgId ?: replyTo?.clientMsgId,
+                                                replyToSender = replyTo?.senderJid,
+                                                replyToText = replyTo?.body
+                                            )
+                                        }
+                                    },
+                                    onEditMessage = { id, newText ->
+                                        scope.launch { app.syncRepository.editMessage(currentRoute.chatJid, id, newText) }
                                     },
                                     onSendMedia = { uri, kind ->
                                         scope.launch { app.syncRepository.enqueueOutgoingMedia(currentRoute.chatJid, uri, kind) }
@@ -304,10 +335,16 @@ fun WhatsForkApp(
                                         scope.launch { app.syncRepository.retryFailedMessage(m) }
                                     },
                                     onDeleteMessage = { id ->
-                                        scope.launch { app.syncRepository.deleteMessage(id) }
+                                        scope.launch { app.syncRepository.deleteMessage(id, revokeForEveryone = false) }
+                                    },
+                                    onRevokeMessage = { id ->
+                                        scope.launch { app.syncRepository.deleteMessage(id, revokeForEveryone = true) }
                                     },
                                     onReactMessage = { id, emoji ->
                                         scope.launch { app.syncRepository.reactToMessage(currentRoute.chatJid, id, emoji) }
+                                    },
+                                    onTypingChange = { composing ->
+                                        scope.launch { app.syncRepository.sendTyping(currentRoute.chatJid, composing) }
                                     },
                                     onRetryUndecryptable = { _ -> app.bridge.sendCommand("RECONNECT_NETWORK") },
                                     onOpenMedia = { m ->
@@ -339,8 +376,10 @@ fun WhatsForkApp(
                             AppRoute.Search -> {
                                 var searchQuery by remember { mutableStateOf("") }
                                 val results by app.syncRepository.searchChats(searchQuery).collectAsState(initial = chats)
+                                val msgResults by app.syncRepository.searchMessages(searchQuery).collectAsState(initial = emptyList())
                                 SearchScreen(
                                     chats = results,
+                                    matchedMessages = msgResults,
                                     onQueryChange = { searchQuery = it },
                                     onChatClick = { jid -> backStack.add(AppRoute.ChatDetail(jid)) },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }

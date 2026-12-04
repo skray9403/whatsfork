@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.whatsfork.app.bridge.ConnectionState
 import com.whatsfork.app.bridge.WaContact
 import com.whatsfork.app.data.db.ChatEntity
+import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.repository.HistorySyncUiState
 import com.whatsfork.app.ui.components.FloatingIconPill
 import com.whatsfork.app.ui.components.FloatingPillHeader
@@ -363,6 +364,7 @@ fun ChatRow(
 @Composable
 fun SearchScreen(
     chats: List<ChatEntity>,
+    matchedMessages: List<MessageEntity> = emptyList(),
     onQueryChange: (String) -> Unit,
     onChatClick: (String) -> Unit,
     onBack: () -> Unit,
@@ -390,7 +392,7 @@ fun SearchScreen(
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("All", "Unread", "Groups").forEach { filter ->
+                listOf("All", "Messages", "Unread", "Groups").forEach { filter ->
                     FilterChip(
                         selected = selectedFilter == filter,
                         onClick = { selectedFilter = filter },
@@ -400,19 +402,60 @@ fun SearchScreen(
             }
         }
 
-        val filtered = remember(chats, selectedFilter) {
+        val filteredChats = remember(chats, selectedFilter) {
             when (selectedFilter) {
+                "Messages" -> emptyList()
                 "Unread" -> chats.filter { it.unreadCount > 0 }
                 "Groups" -> chats.filter { it.isGroup }
                 else -> chats
             }
         }
+        val showMessages = query.isNotBlank() && (selectedFilter == "All" || selectedFilter == "Messages")
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            items(filtered, key = { it.jid }) { chat ->
-                ChatRow(chat = chat, onClick = { onChatClick(chat.jid) })
+            if (filteredChats.isNotEmpty()) {
+                items(filteredChats, key = { "chat_${it.jid}" }) { chat ->
+                    ChatRow(chat = chat, onClick = { onChatClick(chat.jid) })
+                }
+            }
+            if (showMessages && matchedMessages.isNotEmpty()) {
+                item(key = "fts_header") {
+                    Text(
+                        text = "Messages (${matchedMessages.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                    )
+                }
+                items(matchedMessages, key = { "msg_${it.clientMsgId}" }) { msg ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        onClick = { onChatClick(msg.chatJid) }
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Text(
+                                text = msg.senderName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = msg.body,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }

@@ -72,6 +72,10 @@ pub struct BridgeCommand {
     #[serde(default)]
     pub reply_to_msg_id: Option<String>,
     #[serde(default)]
+    pub reply_to_sender: Option<String>,
+    #[serde(default)]
+    pub reply_to_text: Option<String>,
+    #[serde(default)]
     pub file_path: Option<String>,
     #[serde(default)]
     pub mime_type: Option<String>,
@@ -609,6 +613,14 @@ impl BridgeRuntime {
                     if let Some(reply_id) = cmd.reply_to_msg_id.filter(|s| !s.is_empty()) {
                         let mut ctx = wa::ContextInfo::default();
                         ctx.stanza_id = Some(reply_id);
+                        if let Some(sender) = cmd.reply_to_sender.filter(|s| !s.is_empty()) {
+                            ctx.participant = Some(sender);
+                        }
+                        if let Some(quoted_text) = cmd.reply_to_text.filter(|s| !s.is_empty()) {
+                            let mut quoted = wa::Message::default();
+                            quoted.conversation = Some(quoted_text);
+                            ctx.quoted_message = MessageField::some(quoted);
+                        }
                         let mut ext = wa::message::ExtendedTextMessage::default();
                         ext.text = Some(text);
                         ext.context_info = MessageField::some(ctx);
@@ -707,7 +719,10 @@ impl BridgeRuntime {
                     let jid: Jid = chat_jid_str
                         .parse()
                         .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
-                    if cmd.composing.unwrap_or(true) {
+                    let is_composing = cmd.composing.unwrap_or_else(|| {
+                        !matches!(cmd.state.as_deref(), Some("paused"))
+                    });
+                    if is_composing {
                         client.chatstate().send_composing(&jid).await?;
                     } else {
                         client.chatstate().send_paused(&jid).await?;
@@ -976,6 +991,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dl.raw_proto_b64.as_deref(), Some("AAAA"));
+
+        let reply: BridgeCommand = serde_json::from_str(
+            r#"{"type":"SEND_TEXT","chatJid":"123@s.whatsapp.net","text":"ok","replyToMsgId":"M1","replyToSender":"456@s.whatsapp.net","replyToText":"hello"}"#,
+        )
+        .unwrap();
+        assert_eq!(reply.reply_to_msg_id.as_deref(), Some("M1"));
+        assert_eq!(reply.reply_to_text.as_deref(), Some("hello"));
+
+        let typing: BridgeCommand = serde_json::from_str(
+            r#"{"type":"SEND_TYPING","chatJid":"123@s.whatsapp.net","state":"paused"}"#,
+        )
+        .unwrap();
+        assert_eq!(typing.state.as_deref(), Some("paused"));
     }
 
     #[test]

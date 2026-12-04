@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,10 +90,23 @@ class SyncRepository(
     fun searchChats(query: String): Flow<List<ChatEntity>> =
         db.chatDao().searchChats(query)
 
-    fun searchMessages(query: String): Flow<List<MessageEntity>> =
-        db.messageDao().searchMessages(query)
+    fun searchMessages(query: String): Flow<List<MessageEntity>> {
+        val tokens = query.trim()
+            .split(Regex("\\s+"))
+            .map { it.replace(Regex("[^\\p{L}\\p{N}_]"), "") }
+            .filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return flowOf(emptyList())
+        val ftsQuery = tokens.joinToString(" ") { "${it}*" }
+        return db.messageDao().searchMessagesFts(ftsQuery)
+    }
 
-    suspend fun enqueueOutgoingMessage(chatJid: String, text: String) {
+    suspend fun enqueueOutgoingMessage(
+        chatJid: String,
+        text: String,
+        replyToMsgId: String? = null,
+        replyToSender: String? = null,
+        replyToText: String? = null
+    ) {
         val clientId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         val pending = MessageEntity(
@@ -103,27 +117,17 @@ class SyncRepository(
             body = text,
             timestampMs = now,
             fromMe = true,
-            outboxStatus = OutboxStatus.PENDING
+            outboxStatus = OutboxStatus.PENDING,
+            replyToMsgId = replyToMsgId
         )
-        val existing = db.chatDao().getChat(chatJid)
-        val phone = chatJid.substringBefore("@")
-        db.chatDao().upsertChats(
-            listOf(
-                existing?.copy(
-                    lastMessagePreview = text,
-                    lastMessageTimestampMs = now
-                ) ?: ChatEntity(
-                    jid = chatJid,
-                    displayName = "+$phone",
-                    phoneNumber = phone,
-                    lastMessagePreview = text,
-                    lastMessageTimestampMs = now
-                )
-            )
-        )
+        upsertChatPreview(chatJid, text, now)
         db.messageDao().upsertMessage(pending)
         withContext(Dispatchers.IO) {
-            dispatchPendingMessage(pending)
+            dispatchPendingMessage(
+                msg = pending,
+                replyToSender = replyToSender,
+                replyToText = replyToText
+            )
         }
     }
 
@@ -370,7 +374,11 @@ class SyncRepository(
         }
     }
 
-    private suspend fun dispatchPendingMessage(msg: MessageEntity) {
+    private suspend fun dispatchPendingMessage(
+        msg: MessageEntity,
+        replyToSender: String? = null,
+        replyToText: String? = null
+    ) {
         val result = when {
             msg.mediaPath != null && msg.mediaType == "image" -> {
                 val (thumb, w, h) = buildImageThumb(File(msg.mediaPath))
@@ -432,7 +440,10 @@ class SyncRepository(
                 params = mapOf(
                     "clientMsgId" to msg.clientMsgId,
                     "chatJid" to msg.chatJid,
-                    "text" to msg.body
+                    "text" to msg.body,
+                    "replyToMsgId" to msg.replyToMsgId,
+                    "replyToSender" to replyToSender,
+                    "replyToText" to replyToText
                 )
             )
         }
@@ -489,6 +500,7 @@ class SyncRepository(
                 type = "SEND_TYPING",
                 params = mapOf(
                     "chatJid" to chatJid,
+                    "composing" to composing,
                     "state" to if (composing) "composing" else "paused"
                 )
             )

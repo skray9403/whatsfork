@@ -3,7 +3,6 @@ package com.whatsfork.app.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,8 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Mood
+import androidx.compose.material.icons.rounded.Reply
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -43,10 +45,15 @@ import com.whatsfork.app.ui.theme.WhatsForkRadii
 @Composable
 fun CascadingMessageContextMenu(
     caption: String,
+    canEdit: Boolean = false,
+    canRevoke: Boolean = false,
     onDismiss: () -> Unit,
+    onReply: () -> Unit = {},
+    onEdit: () -> Unit = {},
     onReact: (String) -> Unit,
     onCopy: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onRevokeForEveryone: () -> Unit = {}
 ) {
     var submenuOpen by remember { mutableStateOf(false) }
     val reducedMotion = LocalReducedMotion.current
@@ -58,10 +65,9 @@ fun CascadingMessageContextMenu(
 
     Dialog(onDismissRequest = onDismiss) {
         Box(
-            modifier = Modifier.width(232.dp),
+            modifier = Modifier.width(248.dp),
             contentAlignment = Alignment.TopCenter
         ) {
-            // Primary parent floating card (22dp radius) — dimmed when submenu opens
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -79,11 +85,29 @@ fun CascadingMessageContextMenu(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                     ContextMenuRow(
+                        icon = Icons.Rounded.Reply,
+                        label = "Reply",
+                        onClick = {
+                            onReply()
+                            onDismiss()
+                        }
+                    )
+                    ContextMenuRow(
                         icon = Icons.Rounded.Mood,
                         label = "React",
                         trailingChevronRotation = chevronRotation,
                         onClick = { submenuOpen = true }
                     )
+                    if (canEdit) {
+                        ContextMenuRow(
+                            icon = Icons.Rounded.Edit,
+                            label = "Edit message",
+                            onClick = {
+                                onEdit()
+                                onDismiss()
+                            }
+                        )
+                    }
                     ContextMenuRow(
                         icon = Icons.Rounded.ContentCopy,
                         label = "Copy text",
@@ -94,17 +118,27 @@ fun CascadingMessageContextMenu(
                     )
                     ContextMenuRow(
                         icon = Icons.Rounded.DeleteOutline,
-                        label = "Delete",
+                        label = "Delete for me",
                         isDestructive = true,
                         onClick = {
                             onDelete()
                             onDismiss()
                         }
                     )
+                    if (canRevoke) {
+                        ContextMenuRow(
+                            icon = Icons.Rounded.DeleteForever,
+                            label = "Delete for everyone",
+                            isDestructive = true,
+                            onClick = {
+                                onRevokeForEveryone()
+                                onDismiss()
+                            }
+                        )
+                    }
                 }
             }
 
-            // Layered elevated submenu card directly over parent menu
             if (submenuOpen) {
                 Surface(
                     modifier = Modifier
@@ -128,7 +162,7 @@ fun CascadingMessageContextMenu(
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            listOf("👍", "❤️", "😂", "🔥").forEach { emoji ->
+                            listOf("👍", "❤️", "😂", "🔥", "😮", "🙏").take(4).forEach { emoji ->
                                 Surface(
                                     modifier = Modifier
                                         .size(48.dp)
