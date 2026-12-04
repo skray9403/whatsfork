@@ -15,7 +15,13 @@ use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 use whatsapp_rust::bot::{Bot, BotHandle};
 use whatsapp_rust::client::Client;
+use whatsapp_rust::download::MediaType;
+use whatsapp_rust::media::{
+    AudioOptions, DocumentOptions, ImageOptions, VideoOptions, audio_message, document_message,
+    image_message, video_message,
+};
 use whatsapp_rust::pair_code::PairCodeOptions;
+use whatsapp_rust::upload::UploadOptions;
 use whatsapp_rust::send::{EditOptions, RevokeType};
 use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::types::events::{Event, EventHandler};
@@ -43,7 +49,7 @@ pub struct BridgeCommand {
     pub text: Option<String>,
     #[serde(default)]
     pub target_msg_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "fromMe")]
     pub target_from_me: Option<bool>,
     #[serde(default)]
     pub target_sender: Option<String>,
@@ -54,15 +60,35 @@ pub struct BridgeCommand {
     #[serde(default)]
     pub composing: Option<bool>,
     #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
     pub muted: Option<bool>,
     #[serde(default)]
     pub pinned: Option<bool>,
-    #[serde(default)]
+    #[serde(default, alias = "rawProtoBase64")]
     pub raw_proto_b64: Option<String>,
     #[serde(default)]
     pub dest_cache_path: Option<String>,
     #[serde(default)]
     pub reply_to_msg_id: Option<String>,
+    #[serde(default)]
+    pub file_path: Option<String>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub file_name: Option<String>,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub duration_sec: Option<u32>,
+    #[serde(default)]
+    pub ptt: Option<bool>,
+    #[serde(default)]
+    pub jpeg_thumb_base64: Option<String>,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
 }
 
 struct WorkerEventHandler {
@@ -716,6 +742,159 @@ impl BridgeRuntime {
                     }
                     Ok(serde_json::to_vec(&json!({ "ok": true }))?)
                 }
+                "SEND_IMAGE" => {
+                    let chat_jid = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for SEND_IMAGE"))?;
+                    let file_path = cmd
+                        .file_path
+                        .ok_or_else(|| anyhow!("filePath required for SEND_IMAGE"))?;
+                    let jid: Jid = chat_jid.parse().context("invalid chatJid")?;
+                    let bytes = tokio::fs::read(&file_path)
+                        .await
+                        .with_context(|| format!("failed to read {file_path}"))?;
+                    let mime = cmd.mime_type.unwrap_or_else(|| "image/jpeg".to_string());
+                    let upload = client
+                        .upload(bytes, MediaType::Image, UploadOptions::default())
+                        .await
+                        .context("image upload failed")?;
+                    let mut opts = ImageOptions::default().with_mimetype(mime);
+                    if let Some(cap) = cmd.caption.filter(|s| !s.is_empty()) {
+                        opts = opts.with_caption(cap);
+                    }
+                    if let Some(thumb_b64) = cmd.jpeg_thumb_base64.filter(|s| !s.is_empty()) {
+                        if let Ok(thumb) = base64::engine::general_purpose::STANDARD.decode(&thumb_b64) {
+                            opts.jpeg_thumbnail = Some(thumb);
+                        }
+                    }
+                    let mut msg = image_message(upload, opts);
+                    if let Some(img) = msg.image_message.as_option_mut() {
+                        if cmd.width.is_some() {
+                            img.width = cmd.width;
+                        }
+                        if cmd.height.is_some() {
+                            img.height = cmd.height;
+                        }
+                    }
+                    let raw_proto_b64 = base64::engine::general_purpose::STANDARD.encode(msg.encode_to_vec());
+                    let resp = client.send_message(jid, msg).await?;
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "serverId": resp.message_id.to_string(),
+                        "rawProtoBase64": raw_proto_b64,
+                    }))?)
+                }
+                "SEND_VIDEO" => {
+                    let chat_jid = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for SEND_VIDEO"))?;
+                    let file_path = cmd
+                        .file_path
+                        .ok_or_else(|| anyhow!("filePath required for SEND_VIDEO"))?;
+                    let jid: Jid = chat_jid.parse().context("invalid chatJid")?;
+                    let bytes = tokio::fs::read(&file_path)
+                        .await
+                        .with_context(|| format!("failed to read {file_path}"))?;
+                    let mime = cmd.mime_type.unwrap_or_else(|| "video/mp4".to_string());
+                    let upload = client
+                        .upload(bytes, MediaType::Video, UploadOptions::default())
+                        .await
+                        .context("video upload failed")?;
+                    let mut opts = VideoOptions::default().with_mimetype(mime);
+                    if let Some(cap) = cmd.caption.filter(|s| !s.is_empty()) {
+                        opts = opts.with_caption(cap);
+                    }
+                    opts.duration_seconds = cmd.duration_sec;
+                    if let Some(thumb_b64) = cmd.jpeg_thumb_base64.filter(|s| !s.is_empty()) {
+                        if let Ok(thumb) = base64::engine::general_purpose::STANDARD.decode(&thumb_b64) {
+                            opts.jpeg_thumbnail = Some(thumb);
+                        }
+                    }
+                    let mut msg = video_message(upload, opts);
+                    if let Some(vid) = msg.video_message.as_option_mut() {
+                        if cmd.width.is_some() {
+                            vid.width = cmd.width;
+                        }
+                        if cmd.height.is_some() {
+                            vid.height = cmd.height;
+                        }
+                    }
+                    let raw_proto_b64 = base64::engine::general_purpose::STANDARD.encode(msg.encode_to_vec());
+                    let resp = client.send_message(jid, msg).await?;
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "serverId": resp.message_id.to_string(),
+                        "rawProtoBase64": raw_proto_b64,
+                    }))?)
+                }
+                "SEND_DOCUMENT" => {
+                    let chat_jid = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for SEND_DOCUMENT"))?;
+                    let file_path = cmd
+                        .file_path
+                        .ok_or_else(|| anyhow!("filePath required for SEND_DOCUMENT"))?;
+                    let jid: Jid = chat_jid.parse().context("invalid chatJid")?;
+                    let bytes = tokio::fs::read(&file_path)
+                        .await
+                        .with_context(|| format!("failed to read {file_path}"))?;
+                    let mime = cmd
+                        .mime_type
+                        .unwrap_or_else(|| "application/octet-stream".to_string());
+                    let name = cmd.file_name.unwrap_or_else(|| "document".to_string());
+                    let upload = client
+                        .upload(bytes, MediaType::Document, UploadOptions::default())
+                        .await
+                        .context("document upload failed")?;
+                    let mut opts = DocumentOptions::default()
+                        .with_mimetype(mime)
+                        .with_file_name(name.clone())
+                        .with_title(name);
+                    if let Some(cap) = cmd.caption.filter(|s| !s.is_empty()) {
+                        opts = opts.with_caption(cap);
+                    }
+                    let msg = document_message(upload, opts);
+                    let raw_proto_b64 = base64::engine::general_purpose::STANDARD.encode(msg.encode_to_vec());
+                    let resp = client.send_message(jid, msg).await?;
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "serverId": resp.message_id.to_string(),
+                        "rawProtoBase64": raw_proto_b64,
+                    }))?)
+                }
+                "SEND_VOICE" => {
+                    let chat_jid = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for SEND_VOICE"))?;
+                    let file_path = cmd
+                        .file_path
+                        .ok_or_else(|| anyhow!("filePath required for SEND_VOICE"))?;
+                    let jid: Jid = chat_jid.parse().context("invalid chatJid")?;
+                    let bytes = tokio::fs::read(&file_path)
+                        .await
+                        .with_context(|| format!("failed to read {file_path}"))?;
+                    let mime = cmd
+                        .mime_type
+                        .unwrap_or_else(|| "audio/ogg; codecs=opus".to_string());
+                    let upload = client
+                        .upload(bytes, MediaType::Audio, UploadOptions::default())
+                        .await
+                        .context("voice upload failed")?;
+                    let mut opts = AudioOptions::default()
+                        .with_mimetype(mime)
+                        .with_ptt(cmd.ptt.unwrap_or(true));
+                    if let Some(sec) = cmd.duration_sec {
+                        opts = opts.with_duration_seconds(sec);
+                    }
+                    let msg = audio_message(upload, opts);
+                    let raw_proto_b64 = base64::engine::general_purpose::STANDARD.encode(msg.encode_to_vec());
+                    let resp = client.send_message(jid, msg).await?;
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "serverId": resp.message_id.to_string(),
+                        "rawProtoBase64": raw_proto_b64,
+                    }))?)
+                }
                 "DOWNLOAD_MEDIA" => {
                     let proto_b64 = cmd
                         .raw_proto_b64
@@ -772,6 +951,31 @@ mod tests {
         let rt = BridgeRuntime::new().unwrap();
         let err = rt.send_command(br#"{"type":"DOES_NOT_EXIST"}"#).unwrap_err();
         assert!(err.to_string().contains("bridge not initialized"));
+    }
+
+    #[test]
+    fn phase2_media_commands_deserialize_with_aliases() {
+        let img: BridgeCommand = serde_json::from_str(
+            r#"{"type":"SEND_IMAGE","chatJid":"123@s.whatsapp.net","filePath":"/tmp/a.jpg","mimeType":"image/jpeg","caption":"hi","width":800,"height":600}"#,
+        )
+        .unwrap();
+        assert_eq!(img.kind, "SEND_IMAGE");
+        assert_eq!(img.file_path.as_deref(), Some("/tmp/a.jpg"));
+        assert_eq!(img.width, Some(800));
+
+        let voice: BridgeCommand = serde_json::from_str(
+            r#"{"type":"SEND_VOICE","chatJid":"123@s.whatsapp.net","filePath":"/tmp/v.ogg","durationSec":7,"ptt":true}"#,
+        )
+        .unwrap();
+        assert_eq!(voice.kind, "SEND_VOICE");
+        assert_eq!(voice.duration_sec, Some(7));
+        assert_eq!(voice.ptt, Some(true));
+
+        let dl: BridgeCommand = serde_json::from_str(
+            r#"{"type":"DOWNLOAD_MEDIA","rawProtoBase64":"AAAA","destCachePath":"/tmp/out.bin"}"#,
+        )
+        .unwrap();
+        assert_eq!(dl.raw_proto_b64.as_deref(), Some("AAAA"));
     }
 
     #[test]

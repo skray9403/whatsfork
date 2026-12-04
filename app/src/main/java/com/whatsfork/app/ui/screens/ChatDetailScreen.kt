@@ -1,6 +1,12 @@
 package com.whatsfork.app.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +28,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,7 +47,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,14 +61,19 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import coil3.compose.AsyncImage
 import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.db.MessageEntity
+import com.whatsfork.app.media.VoiceNotePlayer
+import com.whatsfork.app.media.VoiceNoteRecorder
 import com.whatsfork.app.ui.components.CascadingMessageContextMenu
 import com.whatsfork.app.ui.components.FloatingIconPill
 import com.whatsfork.app.ui.components.FloatingPillHeader
 import com.whatsfork.app.ui.components.WhatsForkMessageBubble
 import com.whatsfork.app.ui.theme.WhatsForkRadii
+import kotlinx.coroutines.delay
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +81,8 @@ fun ChatDetailScreen(
     chat: ChatEntity?,
     messages: List<MessageEntity>,
     onSendMessage: (String) -> Unit,
+    onSendMedia: (Uri, String) -> Unit,
+    onSendVoiceNote: (File, Int, String) -> Unit,
     onRetryFailed: (MessageEntity) -> Unit,
     onDeleteMessage: (String) -> Unit,
     onReactMessage: (String, String) -> Unit,
@@ -75,9 +96,69 @@ fun ChatDetailScreen(
     var draftText by remember { mutableStateOf("") }
     var selectedContextMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var failedSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var showAttachSheet by remember { mutableStateOf(false) }
+    var isRecording by remember { mutableStateOf(false) }
+    var recordingSeconds by remember { mutableIntStateOf(0) }
+    var playingMsgId by remember { mutableStateOf<String?>(null) }
 
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val recorder = remember(context) { VoiceNoteRecorder(context) }
+    val voicePlayer = remember { VoiceNotePlayer() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            recorder.stopAndDiscard()
+            voicePlayer.stop()
+        }
+    }
+
+    LaunchedEffect(isRecording) {
+        if (!isRecording) {
+            recordingSeconds = 0
+            return@LaunchedEffect
+        }
+        recordingSeconds = 0
+        while (isRecording) {
+            delay(1_000L)
+            recordingSeconds += 1
+        }
+    }
+
+    val visualMediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onSendMedia(uri, "auto")
+        }
+    }
+
+    val documentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onSendMedia(uri, "document")
+        }
+    }
+
+    val startVoiceRecording: () -> Unit = {
+        val started = recorder.start(File(context.cacheDir, "decrypted_media"))
+        if (started) {
+            isRecording = true
+        } else {
+            Toast.makeText(context, "Could not start microphone recording", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoiceRecording()
+        } else {
+            Toast.makeText(context, "Microphone permission is required for voice notes", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -121,7 +202,7 @@ fun ChatDetailScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "End-to-end encrypted on-device via whatsmeow.",
+                            text = "End-to-end encrypted on-device via Rust core.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -129,33 +210,44 @@ fun ChatDetailScreen(
                 }
             }
         } else {
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            reverseLayout = true,
-            contentPadding = PaddingValues(vertical = 8.dp)
-        ) {
-            itemsIndexed(messages, key = { _, m -> m.clientMsgId }) { index, msg ->
-                val newer = messages.getOrNull(index - 1)
-                val older = messages.getOrNull(index + 1)
-                val clusteredBottom = newer != null && newer.fromMe == msg.fromMe && !newer.isUnsupportedCall
-                val clusteredTop = older != null && older.fromMe == msg.fromMe && !older.isUnsupportedCall
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                reverseLayout = true,
+                contentPadding = PaddingValues(vertical = 8.dp)
+            ) {
+                itemsIndexed(messages, key = { _, m -> m.clientMsgId }) { index, msg ->
+                    val newer = messages.getOrNull(index - 1)
+                    val older = messages.getOrNull(index + 1)
+                    val clusteredBottom = newer != null && newer.fromMe == msg.fromMe && !newer.isUnsupportedCall
+                    val clusteredTop = older != null && older.fromMe == msg.fromMe && !older.isUnsupportedCall
 
-                WhatsForkMessageBubble(
-                    message = msg,
-                    isClusteredTop = clusteredTop,
-                    isClusteredBottom = clusteredBottom,
-                    onBubbleTapOrLongPress = { selectedContextMsg = msg },
-                    onFailedTap = { failedSheetMsg = msg },
-                    onUndecryptableTap = { onRetryUndecryptable(msg) },
-                    onMediaTap = { onOpenMedia(msg) }
-                )
+                    WhatsForkMessageBubble(
+                        message = msg,
+                        isClusteredTop = clusteredTop,
+                        isClusteredBottom = clusteredBottom,
+                        isPlayingVoice = playingMsgId == msg.clientMsgId,
+                        onBubbleTapOrLongPress = { selectedContextMsg = msg },
+                        onFailedTap = { failedSheetMsg = msg },
+                        onUndecryptableTap = { onRetryUndecryptable(msg) },
+                        onMediaTap = {
+                            val isVoice = msg.mediaType == "voice" || msg.mediaType == "audio"
+                            if (isVoice && msg.mediaPath != null) {
+                                val nowPlaying = voicePlayer.toggle(msg.mediaPath) {
+                                    playingMsgId = null
+                                }
+                                playingMsgId = if (nowPlaying) msg.clientMsgId else null
+                            } else {
+                                onOpenMedia(msg)
+                            }
+                        }
+                    )
+                }
             }
         }
-        }
 
-        // 52dp Pill Composer
+        // 52dp Pill Composer (Text + Attach + Voice Note Recording)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -163,62 +255,185 @@ fun ChatDetailScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 52.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-                    contentAlignment = Alignment.CenterStart
+            if (isRecording) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.errorContainer
                 ) {
-                    if (draftText.isEmpty()) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = {
+                            recorder.stopAndDiscard()
+                            isRecording = false
+                        }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel recording",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        val mins = recordingSeconds / 60
+                        val secs = recordingSeconds % 60
                         Text(
-                            text = "Message",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Recording %d:%02d".format(mins, secs),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
                         )
                     }
-                    BasicTextField(
-                        value = draftText,
-                        onValueChange = { draftText = it },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
-            }
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                modifier = Modifier.size(52.dp),
-                shape = CircleShape,
-                color = if (draftText.isNotBlank()) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                onClick = {
-                    val trimmed = draftText.trim()
-                    if (trimmed.isNotEmpty()) {
-                        onSendMessage(trimmed)
-                        draftText = ""
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    modifier = Modifier.size(52.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        val recorded = recorder.stop()
+                        isRecording = false
+                        if (recorded != null) {
+                            onSendVoiceNote(recorded.file, recorded.durationSec, recorded.mimeType)
+                        }
+                    }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Send,
+                            contentDescription = "Send voice note",
+                            tint = MaterialTheme.colorScheme.onPrimary
+                        )
                     }
                 }
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Send,
-                        contentDescription = "Send message",
-                        tint = if (draftText.isNotBlank()) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 6.dp, end = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { showAttachSheet = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.AttachFile,
+                                contentDescription = "Attach media or document",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 14.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (draftText.isEmpty()) {
+                                Text(
+                                    text = "Message",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            BasicTextField(
+                                value = draftText,
+                                onValueChange = { draftText = it },
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                val hasText = draftText.isNotBlank()
+                Surface(
+                    modifier = Modifier.size(52.dp),
+                    shape = CircleShape,
+                    color = if (hasText) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    onClick = {
+                        if (hasText) {
+                            val trimmed = draftText.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onSendMessage(trimmed)
+                                draftText = ""
+                            }
+                        } else {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                startVoiceRecording()
+                            } else {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (hasText) Icons.Rounded.Send else Icons.Rounded.Mic,
+                            contentDescription = if (hasText) "Send message" else "Record voice note",
+                            tint = if (hasText) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAttachSheet) {
+        ModalBottomSheet(onDismissRequest = { showAttachSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Share attachment", style = MaterialTheme.typography.titleMedium)
+                TextButton(
+                    onClick = {
+                        showAttachSheet = false
+                        visualMediaPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Photo or Video")
+                }
+                TextButton(
+                    onClick = {
+                        showAttachSheet = false
+                        documentPicker.launch(arrayOf("*/*"))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Rounded.Description, contentDescription = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Document or File")
                 }
             }
         }
@@ -237,7 +452,6 @@ fun ChatDetailScreen(
         )
     }
 
-    // Finding 10: Failed Outbox ModalBottomSheet
     failedSheetMsg?.let { failed ->
         ModalBottomSheet(onDismissRequest = { failedSheetMsg = null }) {
             Column(
@@ -292,7 +506,7 @@ fun MediaViewerOverlay(
         Box(modifier = Modifier.fillMaxSize()) {
             if (mediaPath != null) {
                 AsyncImage(
-                    model = mediaPath,
+                    model = File(mediaPath),
                     contentDescription = label,
                     modifier = Modifier.fillMaxSize()
                 )

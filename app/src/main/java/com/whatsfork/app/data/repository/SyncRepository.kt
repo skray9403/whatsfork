@@ -1,6 +1,12 @@
 package com.whatsfork.app.data.repository
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 import com.whatsfork.app.bridge.ConnectionState
 import com.whatsfork.app.bridge.WaBridge
 import com.whatsfork.app.bridge.WaContact
@@ -121,6 +127,145 @@ class SyncRepository(
         }
     }
 
+    suspend fun enqueueOutgoingMedia(
+        chatJid: String,
+        uri: Uri,
+        mediaKind: String,
+        caption: String = ""
+    ) = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val detectedMime = resolver.getType(uri) ?: when (mediaKind) {
+            "image" -> "image/jpeg"
+            "video" -> "video/mp4"
+            else -> "application/octet-stream"
+        }
+        val effectiveKind = when {
+            mediaKind == "auto" && detectedMime.startsWith("image/") -> "image"
+            mediaKind == "auto" && detectedMime.startsWith("video/") -> "video"
+            mediaKind == "auto" -> "document"
+            else -> mediaKind
+        }
+        val origName = queryDisplayName(uri) ?: when (effectiveKind) {
+            "image" -> "photo_${System.currentTimeMillis()}.jpg"
+            "video" -> "video_${System.currentTimeMillis()}.mp4"
+            else -> "file_${System.currentTimeMillis()}.bin"
+        }
+        val safeName = origName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val clientId = UUID.randomUUID().toString()
+        val localFile = File(decryptedMediaCacheDir(), "${clientId}_$safeName")
+        resolver.openInputStream(uri)?.use { input ->
+            localFile.outputStream().use { output -> input.copyTo(output) }
+        } ?: return@withContext
+
+        val now = System.currentTimeMillis()
+        val label = formatMediaLabel(effectiveKind, origName)
+        val preview = caption.ifBlank { label ?: "[Media]" }
+        val pending = MessageEntity(
+            clientMsgId = clientId,
+            chatJid = chatJid,
+            senderJid = "me",
+            senderName = "You",
+            body = preview,
+            timestampMs = now,
+            fromMe = true,
+            outboxStatus = OutboxStatus.PENDING,
+            mediaPath = localFile.absolutePath,
+            mediaLabel = label,
+            mediaType = effectiveKind,
+            fileName = origName,
+            mimeType = detectedMime,
+            fileLength = localFile.length()
+        )
+        upsertChatPreview(chatJid, preview, now)
+        db.messageDao().upsertMessage(pending)
+        dispatchPendingMessage(pending)
+    }
+
+    suspend fun enqueueOutgoingVoiceNote(
+        chatJid: String,
+        audioFile: File,
+        durationSec: Int,
+        mimeType: String
+    ) = withContext(Dispatchers.IO) {
+        if (!audioFile.exists() || audioFile.length() == 0L) return@withContext
+        val clientId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val label = "Voice note (${durationSec}s)"
+        val pending = MessageEntity(
+            clientMsgId = clientId,
+            chatJid = chatJid,
+            senderJid = "me",
+            senderName = "You",
+            body = label,
+            timestampMs = now,
+            fromMe = true,
+            outboxStatus = OutboxStatus.PENDING,
+            mediaPath = audioFile.absolutePath,
+            mediaLabel = label,
+            mediaType = "voice",
+            fileName = audioFile.name,
+            mimeType = mimeType,
+            fileLength = audioFile.length()
+        )
+        upsertChatPreview(chatJid, label, now)
+        db.messageDao().upsertMessage(pending)
+        dispatchPendingMessage(pending)
+    }
+
+    private suspend fun upsertChatPreview(chatJid: String, preview: String, tsMs: Long) {
+        val existing = db.chatDao().getChat(chatJid)
+        val phone = chatJid.substringBefore("@")
+        db.chatDao().upsertChats(
+            listOf(
+                existing?.copy(
+                    lastMessagePreview = preview,
+                    lastMessageTimestampMs = tsMs
+                ) ?: ChatEntity(
+                    jid = chatJid,
+                    displayName = "+$phone",
+                    phoneNumber = phone,
+                    lastMessagePreview = preview,
+                    lastMessageTimestampMs = tsMs
+                )
+            )
+        )
+    }
+
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+
+    private fun formatMediaLabel(mediaType: String?, fileName: String?): String? {
+        if (!fileName.isNullOrBlank()) return fileName
+        return when (mediaType) {
+            "image" -> "Photo"
+            "video" -> "Video"
+            "document" -> "Document"
+            "voice" -> "Voice message"
+            "audio" -> "Audio"
+            "sticker" -> "Sticker"
+            else -> null
+        }
+    }
+
+    private fun buildImageThumb(file: File): Triple<String?, Int?, Int?> = runCatching {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+        val origW = opts.outWidth.takeIf { it > 0 }
+        val origH = opts.outHeight.takeIf { it > 0 }
+        val sample = maxOf(1, maxOf(opts.outWidth, opts.outHeight) / 200)
+        val bmp = BitmapFactory.decodeFile(
+            file.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sample }
+        ) ?: return Triple(null, origW, origH)
+        val baos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 70, baos)
+        bmp.recycle()
+        Triple(Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP), origW, origH)
+    }.getOrDefault(Triple(null, null, null))
+
     suspend fun startNewChat(phoneOrJid: String, displayName: String? = null): String {
         val jid = if (phoneOrJid.contains("@")) {
             phoneOrJid.trim()
@@ -226,25 +371,83 @@ class SyncRepository(
     }
 
     private suspend fun dispatchPendingMessage(msg: MessageEntity) {
-        val result = bridge.sendCommand(
-            type = "SEND_TEXT",
-            params = mapOf(
-                "clientMsgId" to msg.clientMsgId,
-                "chatJid" to msg.chatJid,
-                "text" to msg.body
+        val result = when {
+            msg.mediaPath != null && msg.mediaType == "image" -> {
+                val (thumb, w, h) = buildImageThumb(File(msg.mediaPath))
+                val caption = msg.body.takeIf { it != msg.mediaLabel && it != "[Photo]" }
+                bridge.sendCommand(
+                    type = "SEND_IMAGE",
+                    params = mapOf(
+                        "chatJid" to msg.chatJid,
+                        "filePath" to msg.mediaPath,
+                        "mimeType" to (msg.mimeType ?: "image/jpeg"),
+                        "caption" to caption,
+                        "jpegThumbBase64" to thumb,
+                        "width" to w,
+                        "height" to h
+                    )
+                )
+            }
+            msg.mediaPath != null && msg.mediaType == "video" -> {
+                val caption = msg.body.takeIf { it != msg.mediaLabel && it != "[Video]" }
+                bridge.sendCommand(
+                    type = "SEND_VIDEO",
+                    params = mapOf(
+                        "chatJid" to msg.chatJid,
+                        "filePath" to msg.mediaPath,
+                        "mimeType" to (msg.mimeType ?: "video/mp4"),
+                        "caption" to caption
+                    )
+                )
+            }
+            msg.mediaPath != null && (msg.mediaType == "voice" || msg.mediaType == "audio") -> {
+                val durMatch = Regex("\\((\\d+)s\\)").find(msg.mediaLabel.orEmpty())
+                val durationSec = durMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+                bridge.sendCommand(
+                    type = "SEND_VOICE",
+                    params = mapOf(
+                        "chatJid" to msg.chatJid,
+                        "filePath" to msg.mediaPath,
+                        "mimeType" to (msg.mimeType ?: "audio/ogg; codecs=opus"),
+                        "durationSec" to durationSec,
+                        "ptt" to (msg.mediaType == "voice")
+                    )
+                )
+            }
+            msg.mediaPath != null && msg.mediaType == "document" -> {
+                val caption = msg.body.takeIf { it != msg.mediaLabel && it != msg.fileName }
+                bridge.sendCommand(
+                    type = "SEND_DOCUMENT",
+                    params = mapOf(
+                        "chatJid" to msg.chatJid,
+                        "filePath" to msg.mediaPath,
+                        "mimeType" to (msg.mimeType ?: "application/octet-stream"),
+                        "fileName" to (msg.fileName ?: "document"),
+                        "caption" to caption
+                    )
+                )
+            }
+            else -> bridge.sendCommand(
+                type = "SEND_TEXT",
+                params = mapOf(
+                    "clientMsgId" to msg.clientMsgId,
+                    "chatJid" to msg.chatJid,
+                    "text" to msg.body
+                )
             )
-        )
+        }
         if (result.isFailure) {
             db.messageDao().updateOutboxStatus(msg.clientMsgId, OutboxStatus.FAILED)
             return
         }
-        val serverId = runCatching {
-            JSONObject(result.getOrNull().orEmpty()).optString("serverId").takeIf { it.isNotEmpty() }
-        }.getOrNull()
-        db.messageDao().updateOutboxStatus(
+        val parsed = runCatching { JSONObject(result.getOrNull().orEmpty()) }.getOrNull()
+        val serverId = parsed?.optString("serverId")?.takeIf { it.isNotEmpty() }
+        val rawProto = parsed?.optString("rawProtoBase64")?.takeIf { it.isNotEmpty() }
+        db.messageDao().updateOutboxStatusWithProto(
             clientMsgId = msg.clientMsgId,
             status = OutboxStatus.SENT,
-            serverId = serverId
+            serverId = serverId,
+            rawProtoBase64 = rawProto
         )
     }
 
@@ -321,6 +524,7 @@ class SyncRepository(
             ?: return@withContext Result.failure(IllegalStateException("Message has no downloadable media payload"))
         val safeName = (msg.fileName ?: "${msg.clientMsgId}.bin").replace(Regex("[^A-Za-z0-9._-]"), "_")
         val dest = File(decryptedMediaCacheDir(), "${msg.clientMsgId}_$safeName")
+        db.messageDao().updateMediaProgress(msg.clientMsgId, 0.35f)
         val res = bridge.sendCommand(
             type = "DOWNLOAD_MEDIA",
             params = mapOf(
@@ -332,6 +536,7 @@ class SyncRepository(
             db.messageDao().setMediaPath(msg.clientMsgId, dest.absolutePath)
             Result.success(dest)
         } else {
+            db.messageDao().updateMediaProgress(msg.clientMsgId, null)
             Result.failure(res.exceptionOrNull() ?: IllegalStateException("Media download failed"))
         }
     }
@@ -429,6 +634,7 @@ class SyncRepository(
                             timestampMs = m.tsMs,
                             fromMe = m.fromMe,
                             outboxStatus = OutboxStatus.DELIVERED,
+                            mediaLabel = formatMediaLabel(m.mediaType, m.fileName),
                             mediaType = m.mediaType,
                             fileName = m.fileName,
                             mimeType = m.mimeType,
@@ -480,6 +686,7 @@ class SyncRepository(
                         timestampMs = event.timestampMs,
                         fromMe = event.fromMe,
                         outboxStatus = OutboxStatus.DELIVERED,
+                        mediaLabel = formatMediaLabel(event.mediaType, event.fileName),
                         mediaType = event.mediaType,
                         fileName = event.fileName,
                         mimeType = event.mimeType,

@@ -19,10 +19,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CallMissed
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LockClock
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,15 +36,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.db.OutboxStatus
 import com.whatsfork.app.ui.theme.LocalWhatsForkSemantics
 import com.whatsfork.app.ui.theme.WhatsForkRadii
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -54,11 +63,13 @@ fun WhatsForkMessageBubble(
     onFailedTap: () -> Unit,
     onUndecryptableTap: () -> Unit,
     onMediaTap: () -> Unit,
+    isPlayingVoice: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val semantics = LocalWhatsForkSemantics.current
+    val hasMedia = message.mediaLabel != null || message.mediaType != null
+    val effectiveLabel = message.mediaLabel ?: message.fileName ?: message.mediaType?.replaceFirstChar { it.uppercase() }
 
-    // Finding 13: Unsupported call item rendered as calm system pill
     if (message.isUnsupportedCall) {
         Box(
             modifier = modifier
@@ -126,7 +137,7 @@ fun WhatsForkMessageBubble(
                         when {
                             message.outboxStatus == OutboxStatus.FAILED -> onFailedTap()
                             message.isUndecryptable -> onUndecryptableTap()
-                            message.mediaLabel != null -> onMediaTap()
+                            hasMedia -> onMediaTap()
                             else -> onBubbleTapOrLongPress()
                         }
                     },
@@ -137,46 +148,102 @@ fun WhatsForkMessageBubble(
             contentColor = contentColor
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (message.mediaLabel != null) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                if (hasMedia && effectiveLabel != null) {
+                    val isImage = message.mediaType == "image" || message.mediaType == "sticker"
+                    val isVoice = message.mediaType == "voice" || message.mediaType == "audio"
+                    val isVideo = message.mediaType == "video"
+
+                    if (isImage && message.mediaPath != null) {
+                        AsyncImage(
+                            model = File(message.mediaPath),
+                            contentDescription = effectiveLabel,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 220.dp)
+                                .padding(bottom = 8.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                        )
+                    } else {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
-                            if (message.mediaPath != null) {
-                                AsyncImage(
-                                    model = message.mediaPath,
-                                    contentDescription = message.mediaLabel,
-                                    modifier = Modifier.size(44.dp)
-                                )
-                            } else if (message.mediaDecryptProgress != null) {
-                                CircularProgressIndicator(
-                                    progress = { message.mediaDecryptProgress },
-                                    modifier = Modifier.size(28.dp),
-                                    strokeWidth = 3.dp
-                                )
-                            } else {
-                                val isDoc = message.mediaLabel.contains("doc", ignoreCase = true) ||
-                                    message.mediaLabel.contains(".pdf", ignoreCase = true) ||
-                                    message.mediaLabel.contains(".txt", ignoreCase = true) ||
-                                    message.mediaLabel.contains(".zip", ignoreCase = true)
-                                Icon(
-                                    imageVector = if (isDoc) Icons.Rounded.LockClock else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isDoc) "Document attachment" else "Decrypt media",
-                                    modifier = Modifier.size(28.dp)
-                                )
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                when {
+                                    message.mediaDecryptProgress != null -> {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(26.dp),
+                                            strokeWidth = 3.dp
+                                        )
+                                    }
+                                    isVoice && message.mediaPath != null -> {
+                                        Icon(
+                                            imageVector = if (isPlayingVoice) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (isPlayingVoice) "Pause voice note" else "Play voice note",
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                    message.mediaPath == null -> {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Download,
+                                            contentDescription = "Download media",
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                    isVideo -> {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Videocam,
+                                            contentDescription = "Video attachment",
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                    else -> {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Description,
+                                            contentDescription = "Document attachment",
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = effectiveLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val subLabel = when {
+                                        message.mediaDecryptProgress != null -> "Decrypting…"
+                                        message.mediaPath == null -> "Tap to download"
+                                        isVoice -> if (isPlayingVoice) "Playing…" else "Tap to play"
+                                        message.fileLength != null -> "${(message.fileLength / 1024L).coerceAtLeast(1)} KB"
+                                        else -> null
+                                    }
+                                    if (subLabel != null) {
+                                        Text(
+                                            text = subLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (isVoice) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = message.mediaLabel,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
                         }
                     }
                 }
@@ -200,11 +267,17 @@ fun WhatsForkMessageBubble(
                         )
                     }
                 } else {
-                    Text(
-                        text = message.body,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontStyle = if (message.isDeleted) FontStyle.Italic else FontStyle.Normal
+                    val hideRedundantBody = hasMedia && (
+                        message.body == effectiveLabel ||
+                            message.body in setOf("[Photo]", "[Video]", "[Document]", "[Voice message]", "[Sticker]")
                     )
+                    if (!hideRedundantBody) {
+                        Text(
+                            text = message.body,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontStyle = if (message.isDeleted) FontStyle.Italic else FontStyle.Normal
+                        )
+                    }
                 }
 
                 Row(

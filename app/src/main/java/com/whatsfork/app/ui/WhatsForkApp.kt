@@ -251,6 +251,12 @@ fun WhatsForkApp(
                                                     onSendMessage = { text ->
                                                         scope.launch { app.syncRepository.enqueueOutgoingMessage(selectedJid, text) }
                                                     },
+                                                    onSendMedia = { uri, kind ->
+                                                        scope.launch { app.syncRepository.enqueueOutgoingMedia(selectedJid, uri, kind) }
+                                                    },
+                                                    onSendVoiceNote = { file, dur, mime ->
+                                                        scope.launch { app.syncRepository.enqueueOutgoingVoiceNote(selectedJid, file, dur, mime) }
+                                                    },
                                                     onRetryFailed = { m ->
                                                         scope.launch { app.syncRepository.retryFailedMessage(m) }
                                                     },
@@ -264,7 +270,12 @@ fun WhatsForkApp(
                                                         app.bridge.sendCommand("RECONNECT_NETWORK")
                                                     },
                                                     onOpenMedia = { m ->
-                                                        backStack.add(AppRoute.MediaViewer(m.mediaPath, m.mediaLabel ?: "Media"))
+                                                        scope.launch {
+                                                            val path = m.mediaPath ?: app.syncRepository.downloadMedia(m).getOrNull()?.absolutePath
+                                                            if (path != null && (m.mediaType == "image" || m.mediaType == "sticker" || m.mediaType == null)) {
+                                                                backStack.add(AppRoute.MediaViewer(path, m.mediaLabel ?: "Media"))
+                                                            }
+                                                        }
                                                     },
                                                     onOpenChatInfo = { backStack.add(AppRoute.ChatInfo(selectedJid)) },
                                                     onBack = { scope.launch { navigator.navigateBack() } }
@@ -283,6 +294,12 @@ fun WhatsForkApp(
                                     onSendMessage = { text ->
                                         scope.launch { app.syncRepository.enqueueOutgoingMessage(currentRoute.chatJid, text) }
                                     },
+                                    onSendMedia = { uri, kind ->
+                                        scope.launch { app.syncRepository.enqueueOutgoingMedia(currentRoute.chatJid, uri, kind) }
+                                    },
+                                    onSendVoiceNote = { file, dur, mime ->
+                                        scope.launch { app.syncRepository.enqueueOutgoingVoiceNote(currentRoute.chatJid, file, dur, mime) }
+                                    },
                                     onRetryFailed = { m ->
                                         scope.launch { app.syncRepository.retryFailedMessage(m) }
                                     },
@@ -294,7 +311,12 @@ fun WhatsForkApp(
                                     },
                                     onRetryUndecryptable = { _ -> app.bridge.sendCommand("RECONNECT_NETWORK") },
                                     onOpenMedia = { m ->
-                                        backStack.add(AppRoute.MediaViewer(m.mediaPath, m.mediaLabel ?: "Media"))
+                                        scope.launch {
+                                            val path = m.mediaPath ?: app.syncRepository.downloadMedia(m).getOrNull()?.absolutePath
+                                            if (path != null && (m.mediaType == "image" || m.mediaType == "sticker" || m.mediaType == null)) {
+                                                backStack.add(AppRoute.MediaViewer(path, m.mediaLabel ?: "Media"))
+                                            }
+                                        }
                                     },
                                     onOpenChatInfo = { backStack.add(AppRoute.ChatInfo(currentRoute.chatJid)) },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }

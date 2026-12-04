@@ -104,7 +104,18 @@ interface MessageDao {
     @Query("UPDATE messages SET isDeleted = 1, body = 'This message was deleted' WHERE clientMsgId = :msgId OR serverMsgId = :msgId")
     suspend fun markDeleted(msgId: String)
 
-    @Query("UPDATE messages SET mediaPath = :mediaPath, mediaDecryptProgress = 1.0 WHERE clientMsgId = :msgId OR serverMsgId = :msgId")
+    @Query("UPDATE messages SET outboxStatus = :status, serverMsgId = COALESCE(:serverId, serverMsgId), rawProtoBase64 = COALESCE(:rawProtoBase64, rawProtoBase64) WHERE clientMsgId = :clientMsgId")
+    suspend fun updateOutboxStatusWithProto(
+        clientMsgId: String,
+        status: OutboxStatus,
+        serverId: String? = null,
+        rawProtoBase64: String? = null
+    )
+
+    @Query("UPDATE messages SET mediaDecryptProgress = :progress WHERE clientMsgId = :msgId OR serverMsgId = :msgId")
+    suspend fun updateMediaProgress(msgId: String, progress: Float?)
+
+    @Query("UPDATE messages SET mediaPath = :mediaPath, mediaDecryptProgress = NULL WHERE clientMsgId = :msgId OR serverMsgId = :msgId")
     suspend fun setMediaPath(msgId: String, mediaPath: String)
 
     @Query("DELETE FROM messages WHERE clientMsgId = :msgId")
