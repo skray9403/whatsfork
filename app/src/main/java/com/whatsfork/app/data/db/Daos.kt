@@ -21,6 +21,9 @@ interface ChatDao {
     @Query("SELECT * FROM chats WHERE jid = :jid LIMIT 1")
     fun observeChat(jid: String): Flow<ChatEntity?>
 
+    @Query("SELECT * FROM chats WHERE jid = :jid LIMIT 1")
+    suspend fun getChat(jid: String): ChatEntity?
+
     @Query("SELECT * FROM chats WHERE displayName LIKE '%' || :query || '%' OR lastMessagePreview LIKE '%' || :query || '%' ORDER BY lastMessageTimestampMs DESC")
     fun searchChats(query: String): Flow<List<ChatEntity>>
 
@@ -33,6 +36,9 @@ interface ChatDao {
     @Query("UPDATE chats SET isMuted = :muted WHERE jid = :jid")
     suspend fun setMuted(jid: String, muted: Boolean)
 
+    @Query("UPDATE chats SET isPinned = :pinned WHERE jid = :jid")
+    suspend fun setPinned(jid: String, pinned: Boolean)
+
     @Query("UPDATE chats SET unreadCount = 0 WHERE jid = :jid")
     suspend fun clearUnread(jid: String)
 
@@ -44,6 +50,12 @@ interface ChatDao {
 interface MessageDao {
     @Query("SELECT * FROM messages WHERE chatJid = :chatJid ORDER BY timestampMs DESC")
     fun observeMessagesForChat(chatJid: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE clientMsgId = :msgId OR serverMsgId = :msgId LIMIT 1")
+    suspend fun getByAnyId(msgId: String): MessageEntity?
+
+    @Query("SELECT serverMsgId FROM messages WHERE chatJid = :chatJid AND fromMe = 0 AND serverMsgId IS NOT NULL ORDER BY timestampMs DESC LIMIT :limit")
+    suspend fun getRecentIncomingServerIds(chatJid: String, limit: Int = 20): List<String>
 
     @Query("SELECT * FROM messages WHERE body LIKE '%' || :query || '%' ORDER BY timestampMs DESC LIMIT 50")
     fun searchMessages(query: String): Flow<List<MessageEntity>>
@@ -77,17 +89,23 @@ interface MessageDao {
     @Query("UPDATE messages SET outboxStatus = :status WHERE serverMsgId IN (:serverIds)")
     suspend fun updateReceiptByServerIds(serverIds: List<String>, status: OutboxStatus)
 
-    @Query("UPDATE messages SET isUndecryptable = 0, undecryptableTimedOut = 0, body = :resolvedBody WHERE clientMsgId = :msgId")
+    @Query("UPDATE messages SET isUndecryptable = 0, undecryptableTimedOut = 0, body = :resolvedBody WHERE clientMsgId = :msgId OR serverMsgId = :msgId")
     suspend fun resolveUndecryptable(msgId: String, resolvedBody: String)
 
     @Query("UPDATE messages SET undecryptableTimedOut = 1 WHERE clientMsgId = :msgId AND isUndecryptable = 1")
     suspend fun markUndecryptableTimedOut(msgId: String)
 
-    @Query("UPDATE messages SET reactionSummary = :emoji WHERE clientMsgId = :msgId")
+    @Query("UPDATE messages SET reactionSummary = :emoji WHERE clientMsgId = :msgId OR serverMsgId = :msgId")
     suspend fun setReaction(msgId: String, emoji: String)
 
-    @Query("UPDATE messages SET isDeleted = 1, body = 'This message was deleted' WHERE clientMsgId = :msgId")
+    @Query("UPDATE messages SET body = :newBody, isEdited = 1, rawProtoBase64 = COALESCE(:rawProtoBase64, rawProtoBase64) WHERE clientMsgId = :msgId OR serverMsgId = :msgId")
+    suspend fun applyEdit(msgId: String, newBody: String, rawProtoBase64: String? = null)
+
+    @Query("UPDATE messages SET isDeleted = 1, body = 'This message was deleted' WHERE clientMsgId = :msgId OR serverMsgId = :msgId")
     suspend fun markDeleted(msgId: String)
+
+    @Query("UPDATE messages SET mediaPath = :mediaPath, mediaDecryptProgress = 1.0 WHERE clientMsgId = :msgId OR serverMsgId = :msgId")
+    suspend fun setMediaPath(msgId: String, mediaPath: String)
 
     @Query("DELETE FROM messages WHERE clientMsgId = :msgId")
     suspend fun deleteMessage(msgId: String)
@@ -109,4 +127,28 @@ interface StatusDao {
 
     @Query("DELETE FROM status_updates")
     suspend fun deleteAllStatuses()
+}
+
+@Dao
+interface LidMappingDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(mapping: LidMappingEntity)
+
+    @Query("SELECT phoneJid FROM lid_mappings WHERE lidJid = :lidJid LIMIT 1")
+    suspend fun resolvePhoneJid(lidJid: String): String?
+
+    @Query("DELETE FROM lid_mappings")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface MessageRemovalDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun recordRemoval(removal: MessageRemovalEntity)
+
+    @Query("SELECT msgId FROM message_removals WHERE msgId IN (:msgIds)")
+    suspend fun findRemovedIds(msgIds: List<String>): List<String>
+
+    @Query("DELETE FROM message_removals")
+    suspend fun deleteAll()
 }

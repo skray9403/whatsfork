@@ -1,6 +1,7 @@
 package com.whatsfork.app.data.db
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 enum class OutboxStatus {
@@ -25,7 +26,13 @@ data class ChatEntity(
     val isGroup: Boolean = false
 )
 
-@Entity(tableName = "messages")
+@Entity(
+    tableName = "messages",
+    indices = [
+        Index(value = ["chatJid", "timestampMs"]),
+        Index(value = ["serverMsgId"])
+    ]
+)
 data class MessageEntity(
     @PrimaryKey val clientMsgId: String,
     val serverMsgId: String? = null,
@@ -44,7 +51,13 @@ data class MessageEntity(
     val reactionSummary: String = "",
     val mediaPath: String? = null,
     val mediaLabel: String? = null,
-    val mediaDecryptProgress: Float? = null
+    val mediaDecryptProgress: Float? = null,
+    val mediaType: String? = null,
+    val fileName: String? = null,
+    val mimeType: String? = null,
+    val fileLength: Long? = null,
+    val replyToMsgId: String? = null,
+    val rawProtoBase64: String? = null
 )
 
 @Entity(tableName = "status_updates")
@@ -56,4 +69,24 @@ data class StatusEntity(
     val timestampMs: Long,
     val isViewed: Boolean = false,
     val isMine: Boolean = false
+)
+
+@Entity(
+    tableName = "lid_mappings",
+    indices = [Index(value = ["phoneJid"])]
+)
+data class LidMappingEntity(
+    @PrimaryKey val lidJid: String,
+    val phoneJid: String,
+    val updatedAtMs: Long
+)
+
+@Entity(
+    tableName = "message_removals",
+    indices = [Index(value = ["chatJid"])]
+)
+data class MessageRemovalEntity(
+    @PrimaryKey val msgId: String,
+    val chatJid: String,
+    val removedAtMs: Long
 )

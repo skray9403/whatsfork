@@ -14,9 +14,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          go-version: '1.26'
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-bridge -> target
       - name: Configure Android SDK & NDK
         run: |
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -29,14 +32,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
-      - name: Build Go whatsmeow AAR
-        working-directory: go-bridge
+      - name: Test Rust ZapFast Bridge
+        working-directory: rust-bridge
+        run: cargo test --locked
+      - name: Build Rust ZapFast JNI Libraries (.so)
+        working-directory: rust-bridge
         run: |
-          go install golang.org/x/mobile/cmd/gomobile@latest
-          go install golang.org/x/mobile/cmd/gobind@latest
-          export PATH="$PATH:$(go env GOPATH)/bin"
-          gomobile init
-          bash build_aar.sh
+          cargo install cargo-ndk --locked
+          bash build_android.sh
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4

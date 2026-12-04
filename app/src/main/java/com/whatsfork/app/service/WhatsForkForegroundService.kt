@@ -18,21 +18,19 @@ import com.whatsfork.app.MainActivity
 import com.whatsfork.app.R
 import com.whatsfork.app.WhatsForkApplication
 import com.whatsfork.app.data.preferences.LockScreenContentMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class WhatsForkForegroundService : Service() {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var wakeLock: PowerManager.WakeLock? = null
     @Volatile
     private var lastNetwork: Network? = null
 
     override fun onCreate() {
         super.onCreate()
-        val pm = getSystemService(PowerManager::class.java)
-        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "whatsfork:bridge_wakelock")?.apply {
-            setReferenceCounted(false)
-            acquire()
-        }
         ensureNotificationChannels()
         startForeground(
             NOTIFICATION_CONNECTION_ID,
@@ -51,13 +49,19 @@ class WhatsForkForegroundService : Service() {
             val cm = getSystemService(ConnectivityManager::class.java)
             runCatching { cm.unregisterNetworkCallback(cb) }
         }
-        wakeLock?.let { wl ->
-            runCatching { if (wl.isHeld) wl.release() }
-        }
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun acquireTransientWakeLock(timeoutMs: Long = 20_000L) {
+        val pm = getSystemService(PowerManager::class.java) ?: return
+        runCatching {
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "whatsfork:reconnect_burst")
+            wl.setReferenceCounted(false)
+            wl.acquire(timeoutMs)
+        }
+    }
 
     private fun registerNetworkObserver() {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
@@ -66,6 +70,7 @@ class WhatsForkForegroundService : Service() {
             override fun onAvailable(network: Network) {
                 if (lastNetwork != network) {
                     lastNetwork = network
+                    acquireTransientWakeLock()
                     (application as? WhatsForkApplication)?.bridge?.sendCommand("RECONNECT_NETWORK")
                 }
             }
@@ -76,7 +81,6 @@ class WhatsForkForegroundService : Service() {
 
     private fun ensureNotificationChannels() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
-        // Finding 8: Split low-importance silent Background Connection vs high-importance Messages
         val connChannel = NotificationChannel(
             CHANNEL_CONNECTION,
             getString(R.string.channel_connection_name),
@@ -118,9 +122,15 @@ class WhatsForkForegroundService : Service() {
         const val CHANNEL_MESSAGES = "whatsfork_messages"
         const val NOTIFICATION_CONNECTION_ID = 1001
         const val KEY_REMOTE_REPLY = "key_remote_reply"
+        const val EXTRA_CHAT_JID = "extra_chat_jid"
+        const val ACTION_DIRECT_REPLY = "com.whatsfork.app.ACTION_DIRECT_REPLY"
+
+        fun notificationIdForChat(chatJid: String): Int =
+            2000 + (chatJid.hashCode() and 0x7FFF)
 
         fun postMessageNotification(
             context: Context,
+            chatJid: String,
             senderName: String,
             messageBody: String,
             lockMode: LockScreenContentMode
@@ -132,24 +142,39 @@ class WhatsForkForegroundService : Service() {
                 LockScreenContentMode.SENDER_ONLY -> "New encrypted message"
                 LockScreenContentMode.HIDDEN -> "New message"
             }
+            val notifId = notificationIdForChat(chatJid)
             val person = Person.Builder().setName(displayTitle).build()
             val remoteInput = RemoteInput.Builder(KEY_REMOTE_REPLY)
                 .setLabel("Reply")
                 .build()
-            val replyIntent = PendingIntent.getActivity(
+            val replyBroadcastIntent = Intent(context, DirectReplyReceiver::class.java).apply {
+                action = ACTION_DIRECT_REPLY
+                putExtra(EXTRA_CHAT_JID, chatJid)
+            }
+            val replyPendingIntent = PendingIntent.getBroadcast(
                 context,
-                1,
-                Intent(context, MainActivity::class.java),
+                notifId,
+                replyBroadcastIntent,
                 PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
             val replyAction = NotificationCompat.Action.Builder(
                 android.R.drawable.ic_menu_send,
                 "Reply",
-                replyIntent
+                replyPendingIntent
             ).addRemoteInput(remoteInput).build()
+
+            val openIntent = PendingIntent.getActivity(
+                context,
+                notifId,
+                Intent(context, MainActivity::class.java).apply {
+                    putExtra(EXTRA_CHAT_JID, chatJid)
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentIntent(openIntent)
                 .setStyle(
                     NotificationCompat.MessagingStyle(person)
                         .addMessage(displayBody, System.currentTimeMillis(), person)
@@ -157,7 +182,32 @@ class WhatsForkForegroundService : Service() {
                 .addAction(replyAction)
                 .setAutoCancel(true)
                 .build()
-            nm.notify(senderName.hashCode(), notification)
+            nm.notify(notifId, notification)
+        }
+    }
+}
+
+class DirectReplyReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != WhatsForkForegroundService.ACTION_DIRECT_REPLY) return
+        val chatJid = intent.getStringExtra(WhatsForkForegroundService.EXTRA_CHAT_JID) ?: return
+        val replyText = RemoteInput.getResultsFromIntent(intent)
+            ?.getCharSequence(WhatsForkForegroundService.KEY_REMOTE_REPLY)
+            ?.toString()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return
+
+        val app = context.applicationContext as? WhatsForkApplication ?: return
+        val pendingResult = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                app.syncRepository.enqueueOutgoingMessage(chatJid, replyText)
+                context.getSystemService(NotificationManager::class.java)
+                    ?.cancel(WhatsForkForegroundService.notificationIdForChat(chatJid))
+            } finally {
+                pendingResult.finish()
+            }
         }
     }
 }

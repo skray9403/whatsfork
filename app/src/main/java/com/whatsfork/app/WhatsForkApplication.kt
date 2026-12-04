@@ -1,8 +1,8 @@
 package com.whatsfork.app
 
 import android.app.Application
+import com.whatsfork.app.bridge.RustWaBridgeClient
 import com.whatsfork.app.bridge.WaBridge
-import com.whatsfork.app.bridge.WhatsmeowBridgeClient
 import com.whatsfork.app.data.db.WhatsForkDatabase
 import com.whatsfork.app.data.preferences.UserPrefsRepository
 import com.whatsfork.app.data.repository.SyncRepository
@@ -21,7 +21,7 @@ class WhatsForkApplication : Application() {
         super.onCreate()
         database = WhatsForkDatabase.getInstance(this)
         prefsRepository = UserPrefsRepository(this)
-        bridge = WhatsmeowBridgeClient()
+        bridge = RustWaBridgeClient()
         syncRepository = SyncRepository(
             context = this,
             db = database,

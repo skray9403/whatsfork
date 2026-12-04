@@ -1,0 +1,795 @@
+//! Dedicated Tokio worker runtime mirroring ZapFast's `src/backend/worker.rs` architecture.
+//!
+//! Owns the `whatsapp_rust::bot::Bot` handle, `SqliteStore`, single-flight connection state,
+//! and executes commands from Kotlin over a typed async bridge.
+
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+
+use anyhow::{Context, Result, anyhow, bail};
+use base64::Engine as _;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::runtime::Runtime;
+use whatsapp_rust::bot::{Bot, BotHandle};
+use whatsapp_rust::client::Client;
+use whatsapp_rust::pair_code::PairCodeOptions;
+use whatsapp_rust::send::{EditOptions, RevokeType};
+use whatsapp_rust::store::SqliteStore;
+use whatsapp_rust::types::events::{Event, EventHandler};
+use whatsapp_rust::wacore::store::DevicePropsOverride;
+use whatsapp_rust::wacore_binary::jid::Jid;
+use whatsapp_rust::waproto::buffa::{Message as _, MessageField};
+use whatsapp_rust::waproto::whatsapp as wa;
+
+use crate::events::{extract_message, make_wire_event};
+
+pub type EventSink = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeCommand {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub client_msg_id: Option<String>,
+    #[serde(default)]
+    pub chat_jid: Option<String>,
+    #[serde(default)]
+    pub phone_number: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub target_msg_id: Option<String>,
+    #[serde(default)]
+    pub target_from_me: Option<bool>,
+    #[serde(default)]
+    pub target_sender: Option<String>,
+    #[serde(default)]
+    pub reaction_emoji: Option<String>,
+    #[serde(default)]
+    pub msg_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub composing: Option<bool>,
+    #[serde(default)]
+    pub muted: Option<bool>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    #[serde(default)]
+    pub raw_proto_b64: Option<String>,
+    #[serde(default)]
+    pub dest_cache_path: Option<String>,
+    #[serde(default)]
+    pub reply_to_msg_id: Option<String>,
+}
+
+struct WorkerEventHandler {
+    sink: EventSink,
+    paused_405: Arc<AtomicBool>,
+    history_seen: Arc<AtomicUsize>,
+    client_slot: Arc<Mutex<Option<Arc<Client>>>>,
+}
+
+impl WorkerEventHandler {
+    fn emit(&self, ev_type: &str, payload: Value) {
+        (self.sink)(make_wire_event(ev_type, payload));
+    }
+
+    fn handle_inbound_message(
+        &self,
+        msg: &wa::Message,
+        info: &whatsapp_rust::types::message::MessageInfo,
+    ) {
+        let chat_jid = info.source.chat.to_string();
+        let sender_jid = info.source.sender.to_string();
+        let ts_ms = info.timestamp.timestamp_millis();
+
+        // Route WhatsApp Status updates (`status@broadcast`) to StatusEntity
+        if chat_jid == "status@broadcast" {
+            let extracted = extract_message(msg);
+            if !extracted.text.is_empty() {
+                self.emit(
+                    "STATUS_UPDATE",
+                    json!({
+                        "id": info.id,
+                        "authorJid": sender_jid,
+                        "authorName": if info.push_name.is_empty() { sender_jid.as_str() } else { info.push_name.as_str() },
+                        "previewText": extracted.text,
+                        "ts": ts_ms,
+                        "isMine": info.source.is_from_me,
+                    }),
+                );
+            }
+            return;
+        }
+
+        // Handle reaction messages
+        if let Some(rxn) = msg.reaction_message.as_option() {
+            if let Some(key) = rxn.key.as_option() {
+                self.emit(
+                    "REACTION",
+                    json!({
+                        "chatJid": chat_jid,
+                        "targetMsgId": key.id.clone().unwrap_or_default(),
+                        "emoji": rxn.text.clone().unwrap_or_default(),
+                        "sender": sender_jid,
+                    }),
+                );
+            }
+            return;
+        }
+
+        // Handle protocol edit / revoke messages
+        if let Some(proto_msg) = msg.protocol_message.as_option() {
+            if let Some(key) = proto_msg.key.as_option() {
+                let target_id = key.id.clone().unwrap_or_default();
+                if let Some(edited) = proto_msg.edited_message.as_option() {
+                    let extracted = extract_message(edited);
+                    self.emit(
+                        "MESSAGE_EDITED",
+                        json!({
+                            "chatJid": chat_jid,
+                            "msgId": target_id,
+                            "text": extracted.text,
+                            "rawProtoBase64": extracted.raw_proto_b64,
+                        }),
+                    );
+                    return;
+                }
+                if proto_msg.r#type
+                    == Some(wa::message::protocol_message::Type::REVOKE.into())
+                {
+                    self.emit(
+                        "MESSAGE_REVOKED",
+                        json!({
+                            "chatJid": chat_jid,
+                            "msgId": target_id,
+                        }),
+                    );
+                    return;
+                }
+            }
+        }
+
+        let extracted = extract_message(msg);
+        if extracted.text.is_empty() && extracted.media_type.is_none() {
+            return;
+        }
+
+        let mut payload = json!({
+            "chatJid": chat_jid,
+            "sender": sender_jid,
+            "msgId": info.id,
+            "text": extracted.text,
+            "ts": ts_ms,
+            "fromMe": info.source.is_from_me,
+            "pushName": info.push_name,
+            "rawProtoBase64": extracted.raw_proto_b64,
+        });
+        if let Some(obj) = payload.as_object_mut() {
+            if let Some(mt) = extracted.media_type {
+                obj.insert("mediaType".into(), json!(mt));
+            }
+            if let Some(fnm) = extracted.file_name {
+                obj.insert("fileName".into(), json!(fnm));
+            }
+            if let Some(mime) = extracted.mime_type {
+                obj.insert("mimeType".into(), json!(mime));
+            }
+            if let Some(len) = extracted.file_length {
+                obj.insert("fileLength".into(), json!(len));
+            }
+            if let Some(reply_id) = extracted.reply_to_msg_id {
+                obj.insert("replyToMsgId".into(), json!(reply_id));
+            }
+        }
+        self.emit("MESSAGE", payload);
+    }
+}
+
+impl EventHandler for WorkerEventHandler {
+    fn handle_event(&self, event: Arc<Event>) {
+        match &*event {
+            Event::PairingQrCode(qr) => {
+                self.emit("QR_CODE", json!({ "code": qr.code }));
+            }
+            Event::PairingCode(pc) => {
+                self.emit("PAIRING_CODE", json!({ "code": pc.code }));
+            }
+            Event::PairSuccess(_) => {
+                self.emit("LINK_SUCCESS", json!({}));
+            }
+            Event::Connected(_) => {
+                let push_name = self
+                    .client_slot
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.clone())
+                    .map(|c| c.push_name())
+                    .unwrap_or_default();
+                self.emit("CONNECTED", json!({ "pushName": push_name }));
+                self.emit("LINK_SUCCESS", json!({}));
+            }
+            Event::ClientOutdated(_) => {
+                self.paused_405.store(true, Ordering::SeqCst);
+                self.emit(
+                    "CLIENT_OUTDATED_405",
+                    json!({ "message": "Protocol update required (405)" }),
+                );
+            }
+            Event::LoggedOut(info) => {
+                self.emit(
+                    "LOGGED_OUT_14D",
+                    json!({ "reason": format!("{:?}", info.reason) }),
+                );
+            }
+            Event::Disconnected(_) => {
+                self.emit(
+                    "RECONNECTING",
+                    json!({ "attempt": 1, "reason": "disconnected" }),
+                );
+            }
+            Event::ConnectFailure(f) => {
+                self.emit(
+                    "RECONNECTING",
+                    json!({ "attempt": 1, "reason": format!("{:?}", f.reason) }),
+                );
+            }
+            Event::UndecryptableMessage(u) => {
+                self.emit(
+                    "UNDECRYPTABLE",
+                    json!({
+                        "chatJid": u.info.source.chat.to_string(),
+                        "msgId": u.info.id,
+                        "ts": u.info.timestamp.timestamp_millis(),
+                    }),
+                );
+            }
+            Event::Messages(_) => {
+                for inbound in event.messages() {
+                    self.handle_inbound_message(&inbound.message, &inbound.info);
+                }
+            }
+            Event::Receipt(receipt) => {
+                self.emit(
+                    "RECEIPT",
+                    json!({
+                        "chatJid": receipt.source.chat.to_string(),
+                        "msgIds": receipt.message_ids,
+                        "type": format!("{:?}", receipt.r#type).to_lowercase(),
+                    }),
+                );
+            }
+            Event::ChatPresence(cp) => {
+                self.emit(
+                    "TYPING",
+                    json!({
+                        "chatJid": cp.source.chat.to_string(),
+                        "sender": cp.source.sender.to_string(),
+                        "state": format!("{:?}", cp.state).to_lowercase(),
+                    }),
+                );
+            }
+            Event::IncomingCall(call) => {
+                self.emit(
+                    "CALL_OFFER",
+                    json!({
+                        "callId": call.stanza_id,
+                        "from": call.from.to_string(),
+                    }),
+                );
+            }
+            Event::HistorySync(lazy_hs) => {
+                let Ok(raw) = lazy_hs.decompress() else {
+                    return;
+                };
+                let Ok(hs) = wa::HistorySync::decode(&mut raw.as_ref()) else {
+                    return;
+                };
+                let total = hs.conversations.len();
+                let mut chats_batch = Vec::with_capacity(50);
+                let mut msgs_batch = Vec::with_capacity(200);
+
+                for (idx, conv) in hs.conversations.iter().enumerate() {
+                    let chat_jid = conv.id.clone();
+                    let is_group = chat_jid.ends_with("@g.us");
+                    let phone = chat_jid.split('@').next().unwrap_or("").to_string();
+                    let display_name = conv
+                        .name
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .or(conv.display_name.as_deref().filter(|s| !s.is_empty()))
+                        .unwrap_or(&phone)
+                        .to_string();
+
+                    let mut last_ts_ms = conv.conversation_timestamp.unwrap_or(0) as i64 * 1000;
+                    let mut last_preview = String::new();
+
+                    for hm in &conv.messages {
+                        let Some(wm) = hm.message.as_option() else {
+                            continue;
+                        };
+                        let Some(key) = wm.key.as_option() else {
+                            continue;
+                        };
+                        let Some(raw_msg) = wm.message.as_option() else {
+                            continue;
+                        };
+                        let extracted = extract_message(raw_msg);
+                        if extracted.text.is_empty() && extracted.media_type.is_none() {
+                            continue;
+                        }
+                        let ts_ms = wm.message_timestamp.unwrap_or(0) as i64 * 1000;
+                        if ts_ms >= last_ts_ms && !extracted.text.is_empty() {
+                            last_ts_ms = ts_ms;
+                            last_preview = extracted.text.clone();
+                        } else if last_preview.is_empty() && !extracted.text.is_empty() {
+                            last_preview = extracted.text.clone();
+                        }
+
+                        let sender = key
+                            .participant
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(&chat_jid);
+                        let sender_name = wm
+                            .push_name
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(&display_name);
+
+                        msgs_batch.push(json!({
+                            "chatJid": chat_jid,
+                            "senderJid": sender,
+                            "senderName": sender_name,
+                            "msgId": key.id.clone().unwrap_or_default(),
+                            "text": extracted.text,
+                            "tsMs": ts_ms,
+                            "fromMe": key.from_me.unwrap_or(false),
+                            "mediaType": extracted.media_type,
+                            "fileName": extracted.file_name,
+                            "mimeType": extracted.mime_type,
+                            "fileLength": extracted.file_length,
+                            "rawProtoBase64": extracted.raw_proto_b64,
+                        }));
+                    }
+
+                    chats_batch.push(json!({
+                        "jid": chat_jid,
+                        "displayName": display_name,
+                        "phone": phone,
+                        "lastPreview": last_preview,
+                        "lastTsMs": last_ts_ms,
+                        "unreadCount": conv.unread_count.unwrap_or(0),
+                        "isPinned": conv.pinned.unwrap_or(0) > 0,
+                        "isArchived": conv.archived.unwrap_or(false),
+                        "isGroup": is_group,
+                    }));
+
+                    if msgs_batch.len() >= 200 || chats_batch.len() >= 50 {
+                        let seen = self
+                            .history_seen
+                            .fetch_add(msgs_batch.len(), Ordering::Relaxed)
+                            + msgs_batch.len();
+                        self.emit(
+                            "HISTORY_SYNC_DATA",
+                            json!({ "chats": chats_batch, "messages": msgs_batch, "done": false }),
+                        );
+                        self.emit(
+                            "HISTORY_SYNC_CHUNK",
+                            json!({ "chats": idx + 1, "total": total, "messages": seen, "done": false }),
+                        );
+                        chats_batch.clear();
+                        msgs_batch.clear();
+                    }
+                }
+
+                let seen = self
+                    .history_seen
+                    .fetch_add(msgs_batch.len(), Ordering::Relaxed)
+                    + msgs_batch.len();
+                self.emit(
+                    "HISTORY_SYNC_DATA",
+                    json!({ "chats": chats_batch, "messages": msgs_batch, "done": true }),
+                );
+                self.emit(
+                    "HISTORY_SYNC_CHUNK",
+                    json!({ "chats": total, "total": total, "messages": seen, "done": true }),
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+pub struct BridgeRuntime {
+    rt: Runtime,
+    state: Mutex<BridgeState>,
+    paused_405: Arc<AtomicBool>,
+    history_seen: Arc<AtomicUsize>,
+    client_slot: Arc<Mutex<Option<Arc<Client>>>>,
+}
+
+#[derive(Default)]
+struct BridgeState {
+    db_path: Option<String>,
+    handle: Option<BotHandle>,
+    sink: Option<EventSink>,
+}
+
+impl BridgeRuntime {
+    pub fn new() -> Result<Self> {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .context("Failed to initialize Tokio runtime")?;
+        Ok(Self {
+            rt,
+            state: Mutex::new(BridgeState::default()),
+            paused_405: Arc::new(AtomicBool::new(false)),
+            history_seen: Arc::new(AtomicUsize::new(0)),
+            client_slot: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    /// Idempotent connect: if already connected to the same `db_path`, skips duplicate session creation.
+    pub fn connect(&self, db_path: String, sink: EventSink) -> Result<()> {
+        {
+            let mut st = self.state.lock().unwrap();
+            if st.handle.is_some() && st.db_path.as_deref() == Some(db_path.as_str()) {
+                st.sink = Some(sink);
+                return Ok(());
+            }
+            if let Some(old_handle) = st.handle.take() {
+                drop(old_handle);
+            }
+            st.db_path = Some(db_path.clone());
+            st.sink = Some(sink.clone());
+        }
+
+        self.paused_405.store(false, Ordering::SeqCst);
+        self.history_seen.store(0, Ordering::SeqCst);
+
+        let paused_405 = self.paused_405.clone();
+        let history_seen = self.history_seen.clone();
+        let client_slot = self.client_slot.clone();
+        let err_sink = sink.clone();
+
+        let bot_result: Result<BotHandle> = self.rt.block_on(async move {
+            let store = SqliteStore::open(&db_path)
+                .await
+                .context("Failed to open whatsapp-rust SqliteStore")?;
+
+            let handler = WorkerEventHandler {
+                sink,
+                paused_405,
+                history_seen,
+                client_slot: client_slot.clone(),
+            };
+
+            let bot = Bot::builder()
+                .with_backend(store)
+                .with_device_props(
+                    DevicePropsOverride::new()
+                        .with_os("WhatsFork Android".to_string())
+                        .with_platform_type(wa::device_props::PlatformType::DESKTOP),
+                )
+                .with_event_handler(handler)
+                .build()
+                .await
+                .context("Failed to build whatsapp-rust Bot")?;
+
+            let handle = bot.spawn();
+            *client_slot.lock().unwrap() = Some(handle.client());
+            Ok(handle)
+        });
+
+        match bot_result {
+            Ok(handle) => {
+                self.state.lock().unwrap().handle = Some(handle);
+                Ok(())
+            }
+            Err(err) => {
+                (err_sink)(make_wire_event("STOPPED", json!({ "reason": err.to_string() })));
+                Err(err)
+            }
+        }
+    }
+
+    pub fn disconnect(&self) {
+        let sink = {
+            let mut st = self.state.lock().unwrap();
+            st.handle.take();
+            st.db_path = None;
+            st.sink.clone()
+        };
+        *self.client_slot.lock().unwrap() = None;
+        if let Some(s) = sink {
+            (s)(make_wire_event("STOPPED", json!({ "reason": "disconnected" })));
+        }
+    }
+
+    pub fn send_command(&self, raw_json: &[u8]) -> Result<Vec<u8>> {
+        let cmd: BridgeCommand =
+            serde_json::from_slice(raw_json).context("Invalid bridge command JSON")?;
+
+        if self.paused_405.load(Ordering::SeqCst) && cmd.kind != "LOGOUT" {
+            bail!("paused on 405 ClientOutdated");
+        }
+
+        let client = self
+            .client_slot
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| anyhow!("bridge not initialized"))?;
+
+        let sink = self.state.lock().unwrap().sink.clone();
+
+        self.rt.block_on(async move {
+            match cmd.kind.as_str() {
+                "START_LOGIN_QR" => Ok(serde_json::to_vec(&json!({ "ok": true }))?),
+                "START_LOGIN_CODE" => {
+                    let phone: String = cmd
+                        .phone_number
+                        .unwrap_or_default()
+                        .chars()
+                        .filter(|c| c.is_ascii_digit())
+                        .collect();
+                    if phone.len() < 7 {
+                        bail!("enter a valid phone number with country code");
+                    }
+                    let code = client
+                        .pair_with_code(PairCodeOptions {
+                            phone_number: phone,
+                            ..Default::default()
+                        })
+                        .await
+                        .map_err(|e| anyhow!("pair_with_code failed: {e}"))?;
+                    if let Some(s) = sink {
+                        (s)(make_wire_event("PAIRING_CODE", json!({ "code": code })));
+                    }
+                    Ok(serde_json::to_vec(&json!({ "code": code }))?)
+                }
+                "RECONNECT_NETWORK" => {
+                    if !client.is_socket_connected() {
+                        client.reconnect_immediately().await;
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "LOGOUT" => {
+                    let _report = client.logout().await;
+                    if let Some(s) = sink {
+                        (s)(make_wire_event(
+                            "LOGGED_OUT_14D",
+                            json!({ "reason": "user_logout" }),
+                        ));
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "SEND_TEXT" => {
+                    let chat_jid_str = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for SEND_TEXT"))?;
+                    let jid: Jid = chat_jid_str
+                        .parse()
+                        .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
+                    let text = cmd.text.unwrap_or_default();
+
+                    let mut msg = wa::Message::default();
+                    if let Some(reply_id) = cmd.reply_to_msg_id.filter(|s| !s.is_empty()) {
+                        let mut ctx = wa::ContextInfo::default();
+                        ctx.stanza_id = Some(reply_id);
+                        let mut ext = wa::message::ExtendedTextMessage::default();
+                        ext.text = Some(text);
+                        ext.context_info = MessageField::some(ctx);
+                        msg.extended_text_message = MessageField::some(ext);
+                    } else {
+                        msg.conversation = Some(text);
+                    }
+
+                    let resp = client
+                        .send_message(jid, msg)
+                        .await
+                        .map_err(|e| anyhow!("send_message failed: {e}"))?;
+
+                    Ok(serde_json::to_vec(&json!({
+                        "serverId": resp.message_id.to_string(),
+                        "clientMsgId": cmd.client_msg_id.unwrap_or_default(),
+                    }))?)
+                }
+                "SEND_REACTION" => {
+                    let chat_jid_str = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for SEND_REACTION"))?;
+                    let jid: Jid = chat_jid_str
+                        .parse()
+                        .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
+                    let target_id = cmd
+                        .target_msg_id
+                        .ok_or_else(|| anyhow!("targetMsgId required for SEND_REACTION"))?;
+                    let emoji = cmd.reaction_emoji.unwrap_or_default();
+                    let mut key = wa::MessageKey::default();
+                    key.remote_jid = Some(chat_jid_str);
+                    key.from_me = Some(cmd.target_from_me.unwrap_or(false));
+                    key.id = Some(target_id);
+                    key.participant = cmd.target_sender;
+                    client
+                        .send_reaction_raw(jid, key, &emoji)
+                        .await
+                        .map_err(|e| anyhow!("send_reaction_raw failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "EDIT_MESSAGE" => {
+                    let chat_jid_str = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for EDIT_MESSAGE"))?;
+                    let jid: Jid = chat_jid_str
+                        .parse()
+                        .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
+                    let target_id = cmd
+                        .target_msg_id
+                        .ok_or_else(|| anyhow!("targetMsgId required for EDIT_MESSAGE"))?;
+                    let mut edited = wa::Message::default();
+                    edited.conversation = Some(cmd.text.unwrap_or_default());
+                    client
+                        .edit_message_raw(jid, target_id, edited, EditOptions::default())
+                        .await
+                        .map_err(|e| anyhow!("edit_message_raw failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "REVOKE_MESSAGE" => {
+                    let chat_jid_str = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for REVOKE_MESSAGE"))?;
+                    let jid: Jid = chat_jid_str
+                        .parse()
+                        .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
+                    let target_id = cmd
+                        .target_msg_id
+                        .ok_or_else(|| anyhow!("targetMsgId required for REVOKE_MESSAGE"))?;
+                    client
+                        .revoke_message_raw(jid, target_id, RevokeType::Sender)
+                        .await
+                        .map_err(|e| anyhow!("revoke_message_raw failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "MARK_READ" => {
+                    let chat_jid_str = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for MARK_READ"))?;
+                    let jid: Jid = chat_jid_str
+                        .parse()
+                        .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
+                    let ids = cmd.msg_ids.unwrap_or_default();
+                    let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+                    if !id_refs.is_empty() {
+                        client
+                            .mark_as_read(&jid, None, &id_refs)
+                            .await
+                            .map_err(|e| anyhow!("mark_as_read failed: {e}"))?;
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "SEND_TYPING" => {
+                    let chat_jid_str = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for SEND_TYPING"))?;
+                    let jid: Jid = chat_jid_str
+                        .parse()
+                        .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
+                    if cmd.composing.unwrap_or(true) {
+                        client.chatstate().send_composing(&jid).await?;
+                    } else {
+                        client.chatstate().send_paused(&jid).await?;
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "SET_MUTED" => {
+                    let chat_jid_str = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for SET_MUTED"))?;
+                    let jid: Jid = chat_jid_str
+                        .parse()
+                        .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
+                    if cmd.muted.unwrap_or(false) {
+                        client.chat_actions().mute_chat(&jid).await?;
+                    } else {
+                        client.chat_actions().unmute_chat(&jid).await?;
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "SET_PINNED" => {
+                    let chat_jid_str = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for SET_PINNED"))?;
+                    let jid: Jid = chat_jid_str
+                        .parse()
+                        .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
+                    if cmd.pinned.unwrap_or(false) {
+                        client.chat_actions().pin_chat(&jid).await?;
+                    } else {
+                        client.chat_actions().unpin_chat(&jid).await?;
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "DOWNLOAD_MEDIA" => {
+                    let proto_b64 = cmd
+                        .raw_proto_b64
+                        .ok_or_else(|| anyhow!("rawProtoBase64 required for DOWNLOAD_MEDIA"))?;
+                    let dest = cmd
+                        .dest_cache_path
+                        .ok_or_else(|| anyhow!("destCachePath required for DOWNLOAD_MEDIA"))?;
+                    let raw = base64::engine::general_purpose::STANDARD
+                        .decode(&proto_b64)
+                        .context("invalid base64 protobuf")?;
+                    let mut slice = raw.as_slice();
+                    let msg = wa::Message::decode(&mut slice)
+                        .context("invalid wa::Message protobuf")?;
+                    let file = std::fs::File::create(&dest)
+                        .with_context(|| format!("failed to create {dest}"))?;
+                    if let Some(img) = msg.image_message.as_option() {
+                        client
+                            .download_to_writer(img, file, Default::default())
+                            .await?;
+                    } else if let Some(vid) = msg.video_message.as_option() {
+                        client
+                            .download_to_writer(vid, file, Default::default())
+                            .await?;
+                    } else if let Some(doc) = msg.document_message.as_option() {
+                        client
+                            .download_to_writer(doc, file, Default::default())
+                            .await?;
+                    } else if let Some(aud) = msg.audio_message.as_option() {
+                        client
+                            .download_to_writer(aud, file, Default::default())
+                            .await?;
+                    } else if let Some(stk) = msg.sticker_message.as_option() {
+                        client
+                            .download_to_writer(stk, file, Default::default())
+                            .await?;
+                    } else {
+                        bail!("message contains no downloadable media");
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true, "path": dest }))?)
+                }
+                "GET_CONTACTS" => Ok(serde_json::to_vec(&json!({ "contacts": [] }))?),
+                other => bail!("unsupported bridge command: {other}"),
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_command_returns_error_not_silent_ok() {
+        let rt = BridgeRuntime::new().unwrap();
+        let err = rt.send_command(br#"{"type":"DOES_NOT_EXIST"}"#).unwrap_err();
+        assert!(err.to_string().contains("bridge not initialized"));
+    }
+
+    #[test]
+    fn extract_document_metadata_preserves_fields_and_proto() {
+        let mut doc = wa::message::DocumentMessage::default();
+        doc.file_name = Some("invoice.pdf".into());
+        doc.mimetype = Some("application/pdf".into());
+        doc.file_length = Some(42_000);
+        doc.caption = Some("Q4 Invoice".into());
+        let mut msg = wa::Message::default();
+        msg.document_message = MessageField::some(doc);
+
+        let ext = extract_message(&msg);
+        assert_eq!(ext.text, "Q4 Invoice");
+        assert_eq!(ext.media_type.as_deref(), Some("document"));
+        assert_eq!(ext.file_name.as_deref(), Some("invoice.pdf"));
+        assert_eq!(ext.mime_type.as_deref(), Some("application/pdf"));
+        assert_eq!(ext.file_length, Some(42_000));
+        assert!(!ext.raw_proto_b64.is_empty());
+    }
+}

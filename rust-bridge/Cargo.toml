@@ -1,0 +1,32 @@
+[package]
+name = "whatsfork-bridge"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+description = "ZapFast-architecture Rust WhatsApp bridge for WhatsFork Android (whatsapp-rust + JNI)"
+
+[lib]
+name = "whatsfork_bridge"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+jni = "0.21"
+# Statically bundle SQLite so Android NDK (no public libsqlite3.so) and Linux link cleanly
+libsqlite3-sys = { version = "0.40", features = ["bundled"] }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "io-util"] }
+# Pinned to the exact upstream revision verified by ZapFast v0.21.3
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "719f29498124acaede51c555c8f1c7a1c423fb3d", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.14"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

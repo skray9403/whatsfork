@@ -382,7 +382,7 @@ fun WhatsForkApp(
                                     prefs = prefs,
                                     onToggleAppLock = { scope.launch { app.prefsRepository.setAppLockEnabled(it) } },
                                     onSelectLockScreenMode = { scope.launch { app.prefsRepository.setLockScreenContentMode(it) } },
-                                    onUnlinkDevice = { scope.launch { app.syncRepository.handleLoggedOutPreservingArchive() } },
+                                    onUnlinkDevice = { scope.launch { app.syncRepository.unlinkDevice() } },
                                     onClearHistory = { scope.launch { app.syncRepository.clearLocalHistory() } }
                                 )
                                 SettingsSubRoute.STORAGE -> {

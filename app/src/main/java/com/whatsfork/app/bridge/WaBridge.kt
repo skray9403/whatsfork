@@ -1,11 +1,19 @@
 package com.whatsfork.app.bridge
 
+import com.whatsfork.bridge.EventCallback
+import com.whatsfork.bridge.RustBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 enum class ConnectionState {
@@ -40,18 +48,24 @@ data class WaHistoryMsg(
     val msgId: String,
     val text: String,
     val tsMs: Long,
-    val fromMe: Boolean
+    val fromMe: Boolean,
+    val mediaType: String? = null,
+    val fileName: String? = null,
+    val mimeType: String? = null,
+    val fileLength: Long? = null,
+    val rawProtoBase64: String? = null
 )
 
 sealed interface WaEvent {
     data class Connected(val pushName: String) : WaEvent
-    data class Reconnecting(val attempt: Int) : WaEvent
+    data class Reconnecting(val attempt: Int, val reason: String = "") : WaEvent
     data class Stopped(val reason: String) : WaEvent
     data class QrCode(val code: String) : WaEvent
     data class PairingCode(val code: String) : WaEvent
     data object LinkSuccess : WaEvent
     data class LoggedOut14d(val reason: String) : WaEvent
     data class ClientOutdated405(val message: String) : WaEvent
+
     data class HistorySyncChunk(
         val chats: Int,
         val totalChats: Int,
@@ -76,7 +90,52 @@ sealed interface WaEvent {
         val text: String,
         val timestampMs: Long,
         val fromMe: Boolean,
-        val pushName: String
+        val pushName: String,
+        val mediaType: String? = null,
+        val fileName: String? = null,
+        val mimeType: String? = null,
+        val fileLength: Long? = null,
+        val replyToMsgId: String? = null,
+        val rawProtoBase64: String? = null
+    ) : WaEvent
+
+    data class MessageEdited(
+        val chatJid: String,
+        val msgId: String,
+        val text: String,
+        val rawProtoBase64: String? = null
+    ) : WaEvent
+
+    data class MessageRevoked(
+        val chatJid: String,
+        val msgId: String
+    ) : WaEvent
+
+    data class ReactionUpdate(
+        val chatJid: String,
+        val targetMsgId: String,
+        val emoji: String,
+        val senderJid: String
+    ) : WaEvent
+
+    data class StatusUpdate(
+        val id: String,
+        val authorJid: String,
+        val authorName: String,
+        val previewText: String,
+        val timestampMs: Long,
+        val isMine: Boolean
+    ) : WaEvent
+
+    data class TypingUpdate(
+        val chatJid: String,
+        val senderJid: String,
+        val state: String
+    ) : WaEvent
+
+    data class IncomingCall(
+        val callId: String,
+        val fromJid: String
     ) : WaEvent
 
     data class UndecryptableMessage(
@@ -103,104 +162,121 @@ interface WaBridge {
     fun sendCommand(type: String, params: Map<String, Any?> = emptyMap()): Result<String>
 }
 
-class WhatsmeowBridgeClient : WaBridge {
-    private val _events = MutableSharedFlow<WaEvent>(extraBufferCapacity = 128)
+/**
+ * ZapFast-architecture Rust JNI client backed by `oxidezap/whatsapp-rust`.
+ * Uses an unbounded Channel drained into a suspending SharedFlow so HistorySyncData
+ * bursts from JNI are never silently dropped when Room is writing.
+ */
+class RustWaBridgeClient : WaBridge {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val incomingQueue = Channel<WaEvent>(capacity = Channel.UNLIMITED)
+    private val _events = MutableSharedFlow<WaEvent>(
+        extraBufferCapacity = 256,
+        onBufferOverflow = BufferOverflow.SUSPEND
+    )
     override val events: SharedFlow<WaEvent> = _events.asSharedFlow()
 
     private val _connectionState = MutableStateFlow(ConnectionState.STOPPED)
     override val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
 
-    private val bridgeClass: Class<*>? = runCatching {
-        Class.forName("com.whatsfork.bridge.Bridge")
-    }.getOrNull()
-
     override val aarAvailable: Boolean
-        get() = bridgeClass != null
+        get() = RustBridge.isLibraryLoaded
 
     override val aarProtocolVersion: String
-        get() = if (aarAvailable) "whatsmeow-0.2026.11 (JNI)" else "whatsmeow-bridge.aar not bundled"
+        get() = if (aarAvailable) {
+            "whatsapp-rust 0.7.0 / ZapFast core (JNI)"
+        } else {
+            "libwhatsfork_bridge.so not bundled"
+        }
+
+    init {
+        scope.launch {
+            for (ev in incomingQueue) {
+                _events.emit(ev)
+            }
+        }
+    }
 
     override fun connect(dbPath: String) {
-        val cls = bridgeClass
-        if (cls == null) {
+        if (!RustBridge.isLibraryLoaded) {
             _connectionState.value = ConnectionState.STOPPED
-            _events.tryEmit(WaEvent.Stopped("whatsmeow-bridge.aar not bundled"))
+            incomingQueue.trySend(WaEvent.Stopped("libwhatsfork_bridge.so not bundled"))
             return
         }
         runCatching {
-            val callbackInterface = Class.forName("com.whatsfork.bridge.EventCallback")
-            val proxy = java.lang.reflect.Proxy.newProxyInstance(
-                cls.classLoader,
-                arrayOf(callbackInterface)
-            ) { _, method, args ->
-                if (method.name == "onEvent" && args?.isNotEmpty() == true) {
-                    val bytes = args[0] as? ByteArray ?: return@newProxyInstance null
-                    parseAndEmit(bytes.decodeToString())
-                }
-                null
+            val callback = EventCallback { bytes ->
+                parseAndEnqueue(bytes.decodeToString())
             }
-            val connectMethod = cls.getMethod("connect", String::class.java, callbackInterface)
-            connectMethod.invoke(null, dbPath, proxy)
+            RustBridge.nativeConnect(dbPath, callback)
         }.onFailure { err ->
-            val rootErr = (err as? java.lang.reflect.InvocationTargetException)?.targetException ?: err
             _connectionState.value = ConnectionState.STOPPED
-            _events.tryEmit(WaEvent.Stopped(rootErr.message ?: "Bridge connect failed"))
+            incomingQueue.trySend(WaEvent.Stopped(err.message ?: "Rust bridge connect failed"))
         }
     }
 
     override fun disconnect() {
-        bridgeClass?.let { cls ->
-            runCatching { cls.getMethod("disconnect").invoke(null) }
+        if (RustBridge.isLibraryLoaded) {
+            runCatching { RustBridge.nativeDisconnect() }
         }
         _connectionState.value = ConnectionState.STOPPED
     }
 
     override fun sendCommand(type: String, params: Map<String, Any?>): Result<String> {
-        val cls = bridgeClass
-            ?: return Result.failure(IllegalStateException("whatsmeow-bridge.aar not bundled"))
+        if (!RustBridge.isLibraryLoaded) {
+            return Result.failure(IllegalStateException("libwhatsfork_bridge.so not bundled"))
+        }
         return runCatching {
             val json = JSONObject().apply {
                 put("type", type)
                 params.forEach { (k, v) -> if (v != null) put(k, v) }
             }.toString().encodeToByteArray()
-            val method = cls.getMethod("sendCommand", ByteArray::class.java)
-            val resultBytes = method.invoke(null, json) as? ByteArray ?: ByteArray(0)
+            val resultBytes = RustBridge.nativeSendCommand(json)
             resultBytes.decodeToString()
-        }.recoverCatching { err ->
-            val rootErr = (err as? java.lang.reflect.InvocationTargetException)?.targetException ?: err
-            throw rootErr
         }
     }
 
-    private fun parseAndEmit(rawJson: String) {
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return optString(key).takeIf { it.isNotEmpty() }
+    }
+
+    private fun JSONObject.optNullableLong(key: String): Long? {
+        if (!has(key) || isNull(key)) return null
+        return optLong(key)
+    }
+
+    private fun parseAndEnqueue(rawJson: String) {
         runCatching {
             val root = JSONObject(rawJson)
             val type = root.optString("type")
             val payload = root.optJSONObject("payload") ?: JSONObject()
-            when (type) {
+            val event: WaEvent = when (type) {
                 "CONNECTED" -> {
                     _connectionState.value = ConnectionState.CONNECTED
-                    _events.tryEmit(WaEvent.Connected(payload.optString("pushName")))
+                    WaEvent.Connected(payload.optString("pushName"))
                 }
                 "RECONNECTING" -> {
                     _connectionState.value = ConnectionState.RECONNECTING
-                    _events.tryEmit(WaEvent.Reconnecting(payload.optInt("attempt", 1)))
+                    WaEvent.Reconnecting(
+                        attempt = payload.optInt("attempt", 1),
+                        reason = payload.optString("reason")
+                    )
                 }
                 "STOPPED" -> {
                     _connectionState.value = ConnectionState.STOPPED
-                    _events.tryEmit(WaEvent.Stopped(payload.optString("reason")))
+                    WaEvent.Stopped(payload.optString("reason"))
                 }
                 "CLIENT_OUTDATED_405" -> {
                     _connectionState.value = ConnectionState.CLIENT_OUTDATED_405
-                    _events.tryEmit(WaEvent.ClientOutdated405(payload.optString("message")))
+                    WaEvent.ClientOutdated405(payload.optString("message"))
                 }
                 "LOGGED_OUT_14D" -> {
                     _connectionState.value = ConnectionState.STOPPED
-                    _events.tryEmit(WaEvent.LoggedOut14d(payload.optString("reason")))
+                    WaEvent.LoggedOut14d(payload.optString("reason"))
                 }
-                "QR_CODE" -> _events.tryEmit(WaEvent.QrCode(payload.optString("code")))
-                "PAIRING_CODE" -> _events.tryEmit(WaEvent.PairingCode(payload.optString("code")))
-                "LINK_SUCCESS" -> _events.tryEmit(WaEvent.LinkSuccess)
+                "QR_CODE" -> WaEvent.QrCode(payload.optString("code"))
+                "PAIRING_CODE" -> WaEvent.PairingCode(payload.optString("code"))
+                "LINK_SUCCESS" -> WaEvent.LinkSuccess
                 "CONTACTS_SYNC" -> {
                     val arr = payload.optJSONArray("contacts")
                     val list = buildList {
@@ -217,7 +293,7 @@ class WhatsmeowBridgeClient : WaBridge {
                             }
                         }
                     }
-                    _events.tryEmit(WaEvent.ContactsSync(list))
+                    WaEvent.ContactsSync(list)
                 }
                 "HISTORY_SYNC_DATA" -> {
                     val chatsArr = payload.optJSONArray("chats")
@@ -254,45 +330,81 @@ class WhatsmeowBridgeClient : WaBridge {
                                         msgId = obj.optString("msgId"),
                                         text = obj.optString("text"),
                                         tsMs = obj.optLong("tsMs"),
-                                        fromMe = obj.optBoolean("fromMe")
+                                        fromMe = obj.optBoolean("fromMe"),
+                                        mediaType = obj.optNullableString("mediaType"),
+                                        fileName = obj.optNullableString("fileName"),
+                                        mimeType = obj.optNullableString("mimeType"),
+                                        fileLength = obj.optNullableLong("fileLength"),
+                                        rawProtoBase64 = obj.optNullableString("rawProtoBase64")
                                     )
                                 )
                             }
                         }
                     }
-                    _events.tryEmit(
-                        WaEvent.HistorySyncData(
-                            chats = chatsList,
-                            messages = msgsList,
-                            done = payload.optBoolean("done", false)
-                        )
-                    )
-                }
-                "HISTORY_SYNC_CHUNK" -> _events.tryEmit(
-                    WaEvent.HistorySyncChunk(
-                        chats = payload.optInt("chats"),
-                        totalChats = payload.optInt("total"),
-                        messages = payload.optInt("messages"),
+                    WaEvent.HistorySyncData(
+                        chats = chatsList,
+                        messages = msgsList,
                         done = payload.optBoolean("done", false)
                     )
+                }
+                "HISTORY_SYNC_CHUNK" -> WaEvent.HistorySyncChunk(
+                    chats = payload.optInt("chats"),
+                    totalChats = payload.optInt("total"),
+                    messages = payload.optInt("messages"),
+                    done = payload.optBoolean("done", false)
                 )
-                "UNDECRYPTABLE" -> _events.tryEmit(
-                    WaEvent.UndecryptableMessage(
-                        chatJid = payload.optString("chatJid"),
-                        msgId = payload.optString("msgId"),
-                        timestampMs = payload.optLong("ts")
-                    )
+                "UNDECRYPTABLE" -> WaEvent.UndecryptableMessage(
+                    chatJid = payload.optString("chatJid"),
+                    msgId = payload.optString("msgId"),
+                    timestampMs = payload.optLong("ts")
                 )
-                "MESSAGE" -> _events.tryEmit(
-                    WaEvent.IncomingMessage(
-                        chatJid = payload.optString("chatJid"),
-                        senderJid = payload.optString("sender"),
-                        msgId = payload.optString("msgId"),
-                        text = payload.optString("text"),
-                        timestampMs = payload.optLong("ts"),
-                        fromMe = payload.optBoolean("fromMe"),
-                        pushName = payload.optString("pushName")
-                    )
+                "MESSAGE" -> WaEvent.IncomingMessage(
+                    chatJid = payload.optString("chatJid"),
+                    senderJid = payload.optString("sender"),
+                    msgId = payload.optString("msgId"),
+                    text = payload.optString("text"),
+                    timestampMs = payload.optLong("ts"),
+                    fromMe = payload.optBoolean("fromMe"),
+                    pushName = payload.optString("pushName"),
+                    mediaType = payload.optNullableString("mediaType"),
+                    fileName = payload.optNullableString("fileName"),
+                    mimeType = payload.optNullableString("mimeType"),
+                    fileLength = payload.optNullableLong("fileLength"),
+                    replyToMsgId = payload.optNullableString("replyToMsgId"),
+                    rawProtoBase64 = payload.optNullableString("rawProtoBase64")
+                )
+                "MESSAGE_EDITED" -> WaEvent.MessageEdited(
+                    chatJid = payload.optString("chatJid"),
+                    msgId = payload.optString("msgId"),
+                    text = payload.optString("text"),
+                    rawProtoBase64 = payload.optNullableString("rawProtoBase64")
+                )
+                "MESSAGE_REVOKED" -> WaEvent.MessageRevoked(
+                    chatJid = payload.optString("chatJid"),
+                    msgId = payload.optString("msgId")
+                )
+                "REACTION" -> WaEvent.ReactionUpdate(
+                    chatJid = payload.optString("chatJid"),
+                    targetMsgId = payload.optString("targetMsgId"),
+                    emoji = payload.optString("emoji"),
+                    senderJid = payload.optString("sender")
+                )
+                "STATUS_UPDATE" -> WaEvent.StatusUpdate(
+                    id = payload.optString("id"),
+                    authorJid = payload.optString("authorJid"),
+                    authorName = payload.optString("authorName"),
+                    previewText = payload.optString("previewText"),
+                    timestampMs = payload.optLong("ts"),
+                    isMine = payload.optBoolean("isMine")
+                )
+                "TYPING" -> WaEvent.TypingUpdate(
+                    chatJid = payload.optString("chatJid"),
+                    senderJid = payload.optString("sender"),
+                    state = payload.optString("state")
+                )
+                "CALL_OFFER" -> WaEvent.IncomingCall(
+                    callId = payload.optString("callId"),
+                    fromJid = payload.optString("from")
                 )
                 "RECEIPT" -> {
                     val arr = payload.optJSONArray("msgIds")
@@ -301,15 +413,15 @@ class WhatsmeowBridgeClient : WaBridge {
                             for (i in 0 until arr.length()) add(arr.optString(i))
                         }
                     }
-                    _events.tryEmit(
-                        WaEvent.ReceiptUpdate(
-                            chatJid = payload.optString("chatJid"),
-                            msgIds = ids,
-                            receiptType = payload.optString("type")
-                        )
+                    WaEvent.ReceiptUpdate(
+                        chatJid = payload.optString("chatJid"),
+                        msgIds = ids,
+                        receiptType = payload.optString("type")
                     )
                 }
+                else -> return
             }
+            incomingQueue.trySend(event)
         }
     }
 }
