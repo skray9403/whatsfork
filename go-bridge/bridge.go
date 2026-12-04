@@ -107,13 +107,33 @@ func Connect(dbPath string, callback EventCallback) error {
 }
 
 func connectWithJitter(ctx context.Context, cli *whatsmeow.Client) error {
-	emit("RECONNECTING", map[string]any{"attempt": 1})
-	err := cli.Connect()
-	if err != nil {
-		emit("STOPPED", map[string]any{"reason": err.Error()})
-		return err
+	if cli.IsConnected() {
+		return nil
 	}
-	return nil
+	var lastErr error
+	for attempt := 1; attempt <= 5; attempt++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		emit("RECONNECTING", map[string]any{"attempt": attempt})
+		err := cli.Connect()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		backoff := time.Duration(1<<uint(attempt-1)) * time.Second
+		if backoff > 16*time.Second {
+			backoff = 16 * time.Second
+		}
+		jitter := time.Duration(rand.Intn(500)) * time.Millisecond
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff + jitter):
+		}
+	}
+	emit("STOPPED", map[string]any{"reason": lastErr.Error()})
+	return lastErr
 }
 
 // Disconnect cleanly tears down the WebSocket without wiping Signal keys.
@@ -208,7 +228,7 @@ func SendCommand(commandBytes []byte) ([]byte, error) {
 
 	case "RECONNECT_NETWORK":
 		if cli.IsConnected() {
-			cli.Disconnect()
+			return []byte(`{"ok":true}`), nil
 		}
 		jitter := time.Duration(150+rand.Intn(350)) * time.Millisecond
 		time.Sleep(jitter)
@@ -330,6 +350,19 @@ func handleWhatsmeowEvent(ctx context.Context, cli *whatsmeow.Client, raw any) {
 		emit("CLIENT_OUTDATED_405", map[string]any{"message": "Protocol update required (405)"})
 	case *events.LoggedOut:
 		emit("LOGGED_OUT_14D", map[string]any{"reason": v.Reason.String()})
+	case *events.Disconnected:
+		emit("RECONNECTING", map[string]any{"attempt": 1, "reason": "disconnected"})
+		go func() {
+			_ = connectWithJitter(ctx, cli)
+		}()
+	case *events.KeepAliveTimeout:
+		emit("RECONNECTING", map[string]any{"attempt": 1, "reason": "keepalive_timeout"})
+	case *events.KeepAliveRestored:
+		emit("CONNECTED", map[string]any{"pushName": cli.Store.PushName})
+	case *events.StreamError:
+		emit("RECONNECTING", map[string]any{"attempt": 1, "reason": v.Code})
+	case *events.ConnectFailure:
+		emit("RECONNECTING", map[string]any{"attempt": 1, "reason": v.Reason.String()})
 	case *events.HistorySync:
 		convs := v.Data.GetConversations()
 		total := len(convs)
@@ -443,15 +476,22 @@ func handleWhatsmeowEvent(ctx context.Context, cli *whatsmeow.Client, raw any) {
 		if text == "" {
 			return
 		}
-		emit("MESSAGE", map[string]any{
-			"chatJid":   v.Info.Chat.String(),
-			"sender":    v.Info.Sender.String(),
-			"msgId":     v.Info.ID,
-			"text":      text,
-			"ts":        v.Info.Timestamp.UnixMilli(),
-			"fromMe":    v.Info.IsFromMe,
-			"pushName":  v.Info.PushName,
-		})
+		payload := map[string]any{
+			"chatJid":  v.Info.Chat.String(),
+			"sender":   v.Info.Sender.String(),
+			"msgId":    v.Info.ID,
+			"text":     text,
+			"ts":       v.Info.Timestamp.UnixMilli(),
+			"fromMe":   v.Info.IsFromMe,
+			"pushName": v.Info.PushName,
+		}
+		if doc := v.Message.GetDocumentMessage(); doc != nil {
+			payload["mediaType"] = "document"
+			payload["fileName"] = doc.GetFileName()
+			payload["mimeType"] = doc.GetMimetype()
+			payload["fileLength"] = doc.GetFileLength()
+		}
+		emit("MESSAGE", payload)
 	case *events.Receipt:
 		emit("RECEIPT", map[string]any{
 			"chatJid": v.Chat.String(),

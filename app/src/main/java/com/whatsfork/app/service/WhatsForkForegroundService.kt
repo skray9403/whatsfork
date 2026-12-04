@@ -10,6 +10,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
@@ -21,9 +22,17 @@ import com.whatsfork.app.data.preferences.LockScreenContentMode
 class WhatsForkForegroundService : Service() {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile
+    private var lastNetwork: Network? = null
 
     override fun onCreate() {
         super.onCreate()
+        val pm = getSystemService(PowerManager::class.java)
+        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "whatsfork:bridge_wakelock")?.apply {
+            setReferenceCounted(false)
+            acquire()
+        }
         ensureNotificationChannels()
         startForeground(
             NOTIFICATION_CONNECTION_ID,
@@ -42,6 +51,9 @@ class WhatsForkForegroundService : Service() {
             val cm = getSystemService(ConnectivityManager::class.java)
             runCatching { cm.unregisterNetworkCallback(cb) }
         }
+        wakeLock?.let { wl ->
+            runCatching { if (wl.isHeld) wl.release() }
+        }
         super.onDestroy()
     }
 
@@ -49,9 +61,13 @@ class WhatsForkForegroundService : Service() {
 
     private fun registerNetworkObserver() {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        lastNetwork = cm.activeNetwork
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                (application as? WhatsForkApplication)?.bridge?.sendCommand("RECONNECT_NETWORK")
+                if (lastNetwork != network) {
+                    lastNetwork = network
+                    (application as? WhatsForkApplication)?.bridge?.sendCommand("RECONNECT_NETWORK")
+                }
             }
         }
         networkCallback = cb
