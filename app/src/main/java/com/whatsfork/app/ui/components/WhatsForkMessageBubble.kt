@@ -162,9 +162,13 @@ fun WhatsForkMessageBubble(
                                     strokeWidth = 3.dp
                                 )
                             } else {
+                                val isDoc = message.mediaLabel.contains("doc", ignoreCase = true) ||
+                                    message.mediaLabel.contains(".pdf", ignoreCase = true) ||
+                                    message.mediaLabel.contains(".txt", ignoreCase = true) ||
+                                    message.mediaLabel.contains(".zip", ignoreCase = true)
                                 Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Decrypt media",
+                                    imageVector = if (isDoc) Icons.Rounded.LockClock else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isDoc) "Document attachment" else "Decrypt media",
                                     modifier = Modifier.size(28.dp)
                                 )
                             }
@@ -260,7 +264,10 @@ fun WhatsForkMessageBubble(
     }
 }
 
+private val timeFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+}
+
 private fun formatTime(timestampMs: Long): String {
-    val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-    return fmt.format(Date(timestampMs))
+    return timeFormatter.get()?.format(Date(timestampMs)).orEmpty()
 }
