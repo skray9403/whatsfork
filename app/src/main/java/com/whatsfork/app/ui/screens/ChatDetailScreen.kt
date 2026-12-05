@@ -1402,7 +1402,6 @@ fun ChatInfoScreen(
                 ChatInfoGroupedRow(
                     icon = Icons.Outlined.Block,
                     title = if (isBlocked) "Unblock contact" else "Block contact",
-                    subtitle = if (isBlocked) "Allow messages from this contact again" else "Stop receiving messages from this contact",
                     isDestructive = !isBlocked,
                     shape = WhatsForkRadii.groupedRowShape(9, 10),
                     onClick = { onToggleBlock(!isBlocked) }
