@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
@@ -39,12 +42,15 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -123,34 +129,26 @@ fun SettingsRoot(
         }
     }
 
-    val preferencesRows = listOf(
-        Triple(SettingsSubRoute.CHATS, Icons.Rounded.ChatBubbleOutline, "Themes, wallpaper, font size & custom lists"),
-        Triple(
-            SettingsSubRoute.APPEARANCE,
-            Icons.Rounded.Palette,
-            "${prefs.themeMode.name.lowercase().replaceFirstChar { it.uppercase() }} theme & motion"
-        ),
-        Triple(SettingsSubRoute.NOTIFICATIONS, Icons.Rounded.Notifications, "Tones, reactions, high priority & channels")
-    )
-
     val connectionLabel = connectionState.name.lowercase().replaceFirstChar { it.uppercase() }
+    val themeLabel = prefs.themeMode.name.lowercase().replaceFirstChar { it.uppercase() }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         FloatingPillHeader(
             title = "Settings",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onLeadingClick = onBack
+            onLeadingClick = onBack,
+            containerColor = MaterialTheme.colorScheme.surface
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Hero Profile Card
+            // Emphasized Hero Profile Card
             item(key = "hero_profile") {
                 Surface(
                     modifier = Modifier
@@ -229,114 +227,125 @@ fun SettingsRoot(
                 }
             }
 
-            // Standalone Sync Device Contacts tonal pill
+            // Filled tonal Sync Device Contacts action
             item(key = "sync_contacts_pill") {
                 Spacer(Modifier.height(10.dp))
-                Surface(
+                FilledTonalButton(
+                    onClick = {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.READ_CONTACTS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            scope.launch {
+                                val count = onSyncContacts()
+                                Toast.makeText(
+                                    context,
+                                    if (count > 0) "Synced contacts ($count chats updated)" else "Contacts already up to date",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        } else {
+                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        }
+                    },
+                    shape = CircleShape,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.READ_CONTACTS
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                scope.launch {
-                                    val count = onSyncContacts()
-                                    Toast.makeText(
-                                        context,
-                                        if (count > 0) "Synced contacts ($count chats updated)" else "Contacts already up to date",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            } else {
-                                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                            }
-                        },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer
+                        .heightIn(min = 50.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Sync,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(20.dp)
+                    Icon(
+                        imageVector = Icons.Rounded.Sync,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Sync device contacts")
+                }
+            }
+
+            // PREFERENCES (single grouped container)
+            item(key = "section_preferences") {
+                SettingsSectionHeader("PREFERENCES")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column {
+                        SettingsListRow(
+                            title = SettingsSubRoute.CHATS.title,
+                            subtitle = "Themes, wallpaper, font size & custom lists",
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            onClick = { onOpenSubRoute(SettingsSubRoute.CHATS) }
                         )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "Sync device contacts",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            fontWeight = FontWeight.SemiBold
+                        SettingsDivider()
+                        SettingsListRow(
+                            title = SettingsSubRoute.APPEARANCE.title,
+                            subtitle = "$themeLabel theme & motion",
+                            icon = Icons.Rounded.Palette,
+                            onClick = { onOpenSubRoute(SettingsSubRoute.APPEARANCE) }
+                        )
+                        SettingsDivider()
+                        SettingsListRow(
+                            title = SettingsSubRoute.NOTIFICATIONS.title,
+                            subtitle = "Tones, reactions, high priority & channels",
+                            icon = Icons.Rounded.Notifications,
+                            onClick = { onOpenSubRoute(SettingsSubRoute.NOTIFICATIONS) }
                         )
                     }
                 }
             }
 
-            // PREFERENCES
-            item(key = "section_preferences") {
-                SettingsSectionHeader("PREFERENCES")
-            }
-            items(preferencesRows.size, key = { "pref_$it" }) { index ->
-                val (route, icon, subtitle) = preferencesRows[index]
-                SettingsGroupRow(
-                    title = route.title,
-                    subtitle = subtitle,
-                    icon = icon,
-                    shape = WhatsForkRadii.groupedRowShape(index, preferencesRows.size),
-                    onClick = { onOpenSubRoute(route) }
-                )
-            }
-
             // SECURITY
             item(key = "section_security") {
                 SettingsSectionHeader("SECURITY")
-            }
-            item(key = "row_privacy") {
-                SettingsGroupRow(
-                    title = SettingsSubRoute.PRIVACY.title,
-                    subtitle = "Receipts, presence, blocked contacts & app lock",
-                    icon = Icons.Rounded.Lock,
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                    onClick = { onOpenSubRoute(SettingsSubRoute.PRIVACY) }
-                )
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    SettingsListRow(
+                        title = SettingsSubRoute.PRIVACY.title,
+                        subtitle = "Receipts, presence, blocked contacts & app lock",
+                        icon = Icons.Rounded.Lock,
+                        onClick = { onOpenSubRoute(SettingsSubRoute.PRIVACY) }
+                    )
+                }
             }
 
             // DEVICE
             item(key = "section_device") {
                 SettingsSectionHeader("DEVICE")
-            }
-            item(key = "row_storage_device") {
-                SettingsGroupRow(
-                    title = SettingsSubRoute.STORAGE.title,
-                    subtitle = "Connection: $connectionLabel · Cache & battery",
-                    icon = Icons.Rounded.Storage,
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                    onClick = { onOpenSubRoute(SettingsSubRoute.STORAGE) }
-                )
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    SettingsListRow(
+                        title = SettingsSubRoute.STORAGE.title,
+                        subtitle = "Connection: $connectionLabel · Cache & battery",
+                        icon = Icons.Rounded.Storage,
+                        onClick = { onOpenSubRoute(SettingsSubRoute.STORAGE) }
+                    )
+                }
             }
 
             // INFORMATION
             item(key = "section_information") {
                 SettingsSectionHeader("INFORMATION")
-            }
-            item(key = "row_about") {
-                SettingsGroupRow(
-                    title = SettingsSubRoute.ABOUT.title,
-                    subtitle = "On-device bridge, risks & scope",
-                    icon = Icons.Rounded.Info,
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                    onClick = { onOpenSubRoute(SettingsSubRoute.ABOUT) }
-                )
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    SettingsListRow(
+                        title = SettingsSubRoute.ABOUT.title,
+                        subtitle = "On-device bridge, risks & scope",
+                        icon = Icons.Rounded.Info,
+                        onClick = { onOpenSubRoute(SettingsSubRoute.ABOUT) }
+                    )
+                }
             }
         }
     }
@@ -354,25 +363,29 @@ private fun SettingsSectionHeader(title: String) {
 }
 
 @Composable
-private fun SettingsGroupRow(
+private fun SettingsDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    )
+}
+
+@Composable
+private fun SettingsListRow(
     title: String,
     subtitle: String,
-    icon: ImageVector,
-    shape: RoundedCornerShape,
+    icon: ImageVector? = null,
     onClick: () -> Unit
 ) {
-    Surface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
-            .clickable(onClick = onClick),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (icon != null) {
             Icon(
                 icon,
                 contentDescription = null,
@@ -380,20 +393,20 @@ private fun SettingsGroupRow(
                 modifier = Modifier.size(22.dp)
             )
             Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Icon(
-                Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        Icon(
+            Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -433,127 +446,145 @@ fun StorageAndDeviceSettingsScreen(
 ) {
     val context = LocalContext.current
     val mb = String.format(java.util.Locale.US, "%.2f MB", cacheBytes / (1024f * 1024f))
+    var showDiagnostics by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         FloatingPillHeader(
             title = "Storage & Device",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onLeadingClick = onBack
+            onLeadingClick = onBack,
+            containerColor = MaterialTheme.colorScheme.surface
         )
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(
-                topStart = WhatsForkRadii.SheetTop,
-                topEnd = WhatsForkRadii.SheetTop
-            ),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 64.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
         ) {
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 64.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                item(key = "connection_card") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+            item(key = "connection_section") {
+                SettingsSectionHeader("CONNECTION & BRIDGE")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (connectionState == ConnectionState.CONNECTED) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.tertiary
+                                        }
+                                    )
+                            )
                             Text(
-                                text = "Connection & Bridge",
+                                text = connectionState.name.lowercase().replaceFirstChar { it.uppercase() },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                        Text(
+                            text = "Bridge: $aarVersion",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showDiagnostics = !showDiagnostics }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
                             Text(
-                                text = "Live State: ${connectionState.name}",
-                                style = MaterialTheme.typography.bodyLarge,
+                                text = "Connection diagnostics",
+                                style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            Text(
-                                text = "Bridge: $aarVersion",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Icon(
+                                imageVector = if (showDiagnostics) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
                             )
+                        }
+                        AnimatedVisibility(visible = showDiagnostics) {
                             Text(
-                                text = "Soak Targets: <=5s active latency · <=15s network-switch reconnect · 0% missed messages (24h)",
+                                text = "Soak targets: <=5s active latency · <=15s network-switch reconnect · 0% missed messages over 24h.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Button(
-                                onClick = onReconnect,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Text("Reconnect Now")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                        data = Uri.parse("package:${context.packageName}")
-                                    }
-                                    runCatching { context.startActivity(intent) }
-                                },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Exempt from Battery Optimization")
-                            }
+                        }
+                        FilledTonalButton(
+                            onClick = onReconnect,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Reconnect now")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                                runCatching { context.startActivity(intent) }
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Battery optimization settings")
                         }
                     }
                 }
+            }
 
-                item(key = "storage_card") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+            item(key = "storage_section") {
+                SettingsSectionHeader("DECRYPTED MEDIA & AVATAR CACHE")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Text(
+                            text = mb,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Clearing cache frees local storage without deleting your chat history.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedButton(
+                            onClick = onClearCache,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         ) {
-                            Text(
-                                text = "Decrypted Media & Avatar Cache",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = mb,
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Clearing cache frees local storage without deleting your chat history.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            OutlinedButton(
-                                onClick = onClearCache,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Text("Clear Media & Avatar Cache")
-                            }
+                            Text("Clear media & avatar cache")
                         }
                     }
                 }
@@ -577,109 +608,75 @@ fun NotificationSettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         FloatingPillHeader(
             title = "Notifications",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onLeadingClick = onBack
+            onLeadingClick = onBack,
+            containerColor = MaterialTheme.colorScheme.surface
         )
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(
-                topStart = WhatsForkRadii.SheetTop,
-                topEnd = WhatsForkRadii.SheetTop
-            ),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 64.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxSize()
         ) {
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 64.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                item(key = "in_app_toggles") {
-                    Surface(
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column {
-                            SettingsSwitchRow(
-                                title = "Conversation tones",
-                                subtitle = "Play sounds for incoming and outgoing messages",
-                                checked = prefs.conversationTones,
-                                onCheckedChange = onToggleConversationTones
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
-                            SettingsSwitchRow(
-                                title = "High priority notifications",
-                                subtitle = "Show previews of notifications at the top of the screen",
-                                checked = prefs.highPriorityNotifications,
-                                onCheckedChange = onToggleHighPriority
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Reaction notifications",
-                                subtitle = "Show notifications for emoji reactions to messages you send",
-                                checked = prefs.reactionNotifications,
-                                onCheckedChange = onToggleReactionNotifications
-                            )
-                        }
+            item(key = "in_app_toggles") {
+                SettingsSectionHeader("IN-APP ALERTS")
+                Surface(
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column {
+                        SettingsSwitchRow(
+                            title = "Conversation tones",
+                            subtitle = "Play sounds for incoming and outgoing messages",
+                            checked = prefs.conversationTones,
+                            onCheckedChange = onToggleConversationTones
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "High priority notifications",
+                            subtitle = "Show previews of notifications at the top of the screen",
+                            checked = prefs.highPriorityNotifications,
+                            onCheckedChange = onToggleHighPriority
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "Reaction notifications",
+                            subtitle = "Show notifications for emoji reactions to messages you send",
+                            checked = prefs.reactionNotifications,
+                            onCheckedChange = onToggleReactionNotifications
+                        )
                     }
                 }
+            }
 
-                item(key = "system_channels") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Android Notification Channels",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "WhatsFork splits high-importance Messages from the silent Background Connection notification.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(
-                                onClick = {
-                                    val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                        putExtra(Settings.EXTRA_CHANNEL_ID, WhatsForkForegroundService.CHANNEL_MESSAGES)
-                                    }
-                                    runCatching { context.startActivity(intent) }
-                                },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Text("Messages Channel Settings")
+            item(key = "system_channels") {
+                SettingsSectionHeader("ANDROID NOTIFICATION CHANNELS")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column {
+                        SettingsListRow(
+                            title = "Messages channel",
+                            subtitle = "Customize sound, vibration, and heads-up alerts for chats",
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    putExtra(Settings.EXTRA_CHANNEL_ID, WhatsForkForegroundService.CHANNEL_MESSAGES)
+                                }
+                                runCatching { context.startActivity(intent) }
                             }
-                            OutlinedButton(
-                                onClick = { showWarning = true },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Text("Background Connection Channel")
-                            }
-                        }
+                        )
+                        SettingsDivider()
+                        SettingsListRow(
+                            title = "Background connection channel",
+                            subtitle = "Keeps WhatsFork connected in the background for live delivery",
+                            onClick = { showWarning = true }
+                        )
                     }
                 }
             }
@@ -729,180 +726,161 @@ fun PrivacySettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         FloatingPillHeader(
             title = "Privacy & Security",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onLeadingClick = onBack
+            onLeadingClick = onBack,
+            containerColor = MaterialTheme.colorScheme.surface
         )
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(
-                topStart = WhatsForkRadii.SheetTop,
-                topEnd = WhatsForkRadii.SheetTop
-            ),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 64.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxSize()
         ) {
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 64.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                item(key = "receipts_presence_group") {
-                    Surface(
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column {
-                            SettingsSwitchRow(
-                                title = "Read receipts",
-                                subtitle = "If turned off, you won't send blue-tick read receipts when opening chats",
-                                checked = prefs.sendReadReceipts,
-                                onCheckedChange = onToggleReadReceipts
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Typing indicator",
-                                subtitle = "Show 'typing…' to contacts while composing messages",
-                                checked = prefs.sendTypingIndicator,
-                                onCheckedChange = onToggleTypingIndicator
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Show online status",
-                                subtitle = "Turn off for ghost mode (stay unavailable)",
-                                checked = prefs.showOnlinePresence,
-                                onCheckedChange = onToggleOnlinePresence
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
-                            SettingsSwitchRow(
-                                title = "Disable link previews",
-                                subtitle = "Synced with WhatsApp to help protect your IP address",
-                                checked = prefs.disableLinkPreviews,
-                                onCheckedChange = onToggleDisableLinkPreviews
-                            )
-                        }
-                    }
-                }
-
-                item(key = "app_lock_group") {
-                    Surface(
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
+            item(key = "receipts_presence_group") {
+                SettingsSectionHeader("MESSAGING PRIVACY")
+                Surface(
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column {
                         SettingsSwitchRow(
-                            title = "Biometric / PIN App Lock",
-                            subtitle = "Require device authentication for WhatsFork and locked chats",
-                            checked = prefs.appLockEnabled,
-                            onCheckedChange = onToggleAppLock
+                            title = "Read receipts",
+                            subtitle = "If turned off, you won't send blue-tick read receipts when opening chats",
+                            checked = prefs.sendReadReceipts,
+                            onCheckedChange = onToggleReadReceipts
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "Typing indicator",
+                            subtitle = "Show 'typing…' to contacts while composing messages",
+                            checked = prefs.sendTypingIndicator,
+                            onCheckedChange = onToggleTypingIndicator
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "Show online status",
+                            subtitle = "Turn off for ghost mode (stay unavailable)",
+                            checked = prefs.showOnlinePresence,
+                            onCheckedChange = onToggleOnlinePresence
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "Disable link previews",
+                            subtitle = "Synced with WhatsApp to help protect your IP address",
+                            checked = prefs.disableLinkPreviews,
+                            onCheckedChange = onToggleDisableLinkPreviews
                         )
                     }
                 }
+            }
 
-                item(key = "blocked_contacts_card") {
-                    Surface(
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            item(key = "app_lock_group") {
+                SettingsSectionHeader("SECURITY")
+                Surface(
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    SettingsSwitchRow(
+                        title = "Biometric / PIN App Lock",
+                        subtitle = "Require device authentication for WhatsFork and locked chats",
+                        checked = prefs.appLockEnabled,
+                        onCheckedChange = onToggleAppLock
+                    )
+                }
+            }
+
+            item(key = "blocked_contacts_card") {
+                SettingsSectionHeader("BLOCKED CONTACTS (${blockedJids.size})")
+                Surface(
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        if (blockedJids.isEmpty()) {
                             Text(
-                                text = "Blocked contacts (${blockedJids.size})",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                                text = "No blocked contacts",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (blockedJids.isEmpty()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "No blocked contacts",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
-                                Spacer(Modifier.height(8.dp))
-                                blockedJids.sorted().forEach { bJid ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = ContactPhoneFormatter.formatPhoneNumber(bJid),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        TextButton(onClick = { onUnblockContact(bJid) }) {
-                                            Text("Unblock")
-                                        }
+                        } else {
+                            blockedJids.sorted().forEachIndexed { idx, bJid ->
+                                if (idx > 0) SettingsDivider()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = ContactPhoneFormatter.formatPhoneNumber(bJid),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = { onUnblockContact(bJid) }) {
+                                        Text("Unblock")
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                item(key = "lock_screen_content") {
-                    Surface(
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                            Text("Lock-Screen Notification Content", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(6.dp))
-                            LockScreenContentMode.entries.forEach { mode ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clickable { onSelectLockScreenMode(mode) },
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = prefs.lockScreenContentMode == mode,
-                                        onClick = { onSelectLockScreenMode(mode) }
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(mode.name.replace('_', ' '), style = MaterialTheme.typography.bodyLarge)
-                                }
+            item(key = "lock_screen_content") {
+                SettingsSectionHeader("LOCK-SCREEN NOTIFICATIONS")
+                Surface(
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        LockScreenContentMode.entries.forEach { mode ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { onSelectLockScreenMode(mode) },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = prefs.lockScreenContentMode == mode,
+                                    onClick = { onSelectLockScreenMode(mode) }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    mode.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() },
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
                             }
                         }
                     }
                 }
+            }
 
-                item(key = "danger_actions") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            onClick = onUnlinkDevice,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                        ) {
-                            Text("Unlink Device (Preserve Archive)")
-                        }
-                        OutlinedButton(
-                            onClick = { confirmClear = true },
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                        ) {
-                            Text("Delete Local Data", color = MaterialTheme.colorScheme.error)
-                        }
+            item(key = "danger_actions") {
+                SettingsSectionHeader("DEVICE MANAGEMENT")
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onUnlinkDevice,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Unlink Device (Preserve Archive)")
+                    }
+                    OutlinedButton(
+                        onClick = { confirmClear = true },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Delete Local Data", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -935,75 +913,53 @@ fun AppearanceSettingsScreen(
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val themeModes = ThemeMode.entries
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         FloatingPillHeader(
             title = "Appearance",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onLeadingClick = onBack
+            onLeadingClick = onBack,
+            containerColor = MaterialTheme.colorScheme.surface
         )
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(
-                topStart = WhatsForkRadii.SheetTop,
-                topEnd = WhatsForkRadii.SheetTop
-            ),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 64.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxSize()
         ) {
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 64.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                item(key = "theme_card") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Theme", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(6.dp))
-                            ThemeMode.entries.forEach { mode ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clickable { onSelectTheme(mode) },
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = prefs.themeMode == mode,
-                                        onClick = { onSelectTheme(mode) }
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        mode.name.lowercase().replaceFirstChar { it.uppercase() },
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
-                                }
-                            }
+            item(key = "theme_segmented") {
+                SettingsSectionHeader("THEME")
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    themeModes.forEachIndexed { index, mode ->
+                        SegmentedButton(
+                            selected = prefs.themeMode == mode,
+                            onClick = { onSelectTheme(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = themeModes.size)
+                        ) {
+                            Text(mode.name.lowercase().replaceFirstChar { it.uppercase() })
                         }
                     }
                 }
-                item(key = "motion_card") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        SettingsSwitchRow(
-                            title = "Reduced Motion",
-                            subtitle = "Minimize spring animations and transitions",
-                            checked = prefs.reducedMotion,
-                            onCheckedChange = onToggleReducedMotion
-                        )
-                    }
+            }
+            item(key = "motion_card") {
+                SettingsSectionHeader("MOTION")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    SettingsSwitchRow(
+                        title = "Reduced Motion",
+                        subtitle = "Minimize spatial animations and shape transitions",
+                        checked = prefs.reducedMotion,
+                        onCheckedChange = onToggleReducedMotion
+                    )
                 }
             }
         }
@@ -1018,54 +974,44 @@ fun AboutRisksScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         FloatingPillHeader(
             title = "About & Safety",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onLeadingClick = onBack
+            onLeadingClick = onBack,
+            containerColor = MaterialTheme.colorScheme.surface
         )
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(
-                topStart = WhatsForkRadii.SheetTop,
-                topEnd = WhatsForkRadii.SheetTop
-            ),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 64.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
         ) {
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 64.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                item(key = "about_card") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+            item(key = "about_card") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Risks & How WhatsFork Connects",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "WhatsFork runs whatsapp-rust directly on your device without a relay server. Your keys, sessions, and local Room archive stay exclusively on this device.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "Because WhatsFork is an unofficial third-party client, Meta may restrict or ban accounts at any time. Voice and video calls are not supported.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = "Risks & How WhatsFork Connects",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "WhatsFork runs whatsapp-rust directly on your device without a relay server. Your keys, sessions, and local Room archive stay exclusively on this device.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Because WhatsFork is an unofficial third-party client, Meta may restrict or ban accounts at any time. Voice and video calls are not supported.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

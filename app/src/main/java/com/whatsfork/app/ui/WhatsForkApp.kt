@@ -724,6 +724,7 @@ fun WhatsForkApp(
                                         scope.launch { app.syncRepository.markStatusViewed(st.id) }
                                         backStack.add(AppRoute.StatusViewer(st))
                                     },
+                                    onCreateStatus = { backStack.add(AppRoute.StatusComposer) },
                                     onRefreshChannels = {
                                         scope.launch {
                                             isLoadingChannels = true

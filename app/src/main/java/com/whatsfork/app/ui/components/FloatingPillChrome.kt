@@ -59,13 +59,14 @@ fun FloatingPillHeader(
     leadingDescription: String = "Back",
     onLeadingClick: (() -> Unit)? = null,
     trailingContent: @Composable (RowScope.() -> Unit)? = null,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainer
+        color = containerColor
     ) {
         Row(
             modifier = Modifier

@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -42,6 +43,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -87,6 +89,7 @@ fun StatusRoot(
     isLoadingChannels: Boolean = false,
     onRequestAvatar: (String) -> Unit = {},
     onOpenStatus: (StatusEntity) -> Unit,
+    onCreateStatus: () -> Unit = {},
     onRefreshChannels: () -> Unit = {},
     onOpenChannel: (ChannelInfo) -> Unit = {},
     modifier: Modifier = Modifier
@@ -98,7 +101,31 @@ fun StatusRoot(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
     ) {
-        FloatingPillHeader(title = "Updates")
+        FloatingPillHeader(
+            title = "Updates",
+            containerColor = MaterialTheme.colorScheme.surface,
+            trailingContent = {
+                if (isLoadingChannels) {
+                    Box(
+                        modifier = Modifier.padding(end = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                } else {
+                    IconButton(onClick = onRefreshChannels) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh channels",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
@@ -110,7 +137,7 @@ fun StatusRoot(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)
+                    modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp)
                 )
             }
 
@@ -121,162 +148,165 @@ fun StatusRoot(
                         shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
                         color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Surface(
-                                modifier = Modifier.size(46.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                Surface(
+                                    modifier = Modifier.size(44.dp),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "No status updates yet",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Share a photo or text update that disappears after 24 hours.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "No status updates yet",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Tap the pen button below to post a text or photo status.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            FilledTonalButton(
+                                onClick = onCreateStatus,
+                                shape = CircleShape,
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Create status")
                             }
                         }
                     }
                 }
             } else {
-                items(statuses, key = { "st_${it.id}" }) { status ->
-                    val avatarKey = if (status.isMine) "me" else status.authorJid
-                    val avatarPath = avatarPaths[avatarKey]
-                    LaunchedEffect(avatarKey) {
-                        onRequestAvatar(avatarKey)
-                    }
-                    val ringStroke = if (status.isViewed) 1.5.dp else 2.5.dp
-                    val ringColor = if (status.isViewed) semantics.statusRingViewed else semantics.statusRingUnviewed
+                item(key = "status_grouped_list") {
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenStatus(status) },
-                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
                         color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 68.dp)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(50.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(ringStroke, ringColor)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (!avatarPath.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = File(avatarPath),
-                                            contentDescription = status.authorName,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Text(
-                                            text = status.authorName.take(1).uppercase(),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = status.authorName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
+                        Column {
+                            statuses.forEachIndexed { idx, status ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                                     )
-                                    if (status.isMine) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.secondaryContainer
-                                        ) {
-                                            Text(
-                                                text = "Yours",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
+                                }
+                                val avatarKey = if (status.isMine) "me" else status.authorJid
+                                val avatarPath = avatarPaths[avatarKey]
+                                LaunchedEffect(avatarKey) {
+                                    onRequestAvatar(avatarKey)
+                                }
+                                val ringStroke = if (status.isViewed) 1.5.dp else 2.5.dp
+                                val ringColor = if (status.isViewed) semantics.statusRingViewed else semantics.statusRingUnviewed
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 68.dp)
+                                        .clickable { onOpenStatus(status) }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.size(48.dp),
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(ringStroke, ringColor)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (!avatarPath.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = File(avatarPath),
+                                                    contentDescription = status.authorName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = status.authorName.take(1).uppercase(),
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
                                         }
                                     }
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = status.authorName,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (status.isMine) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                                ) {
+                                                    Text(
+                                                        text = "Yours",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = status.previewText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                                Text(
-                                    text = status.previewText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
                 }
             }
 
-            // CHANNELS SECTION
+            // CHANNELS SECTION (single grouped container instead of repeated cards)
             item(key = "channels_section_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 4.dp, top = 16.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "CHANNELS",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (isLoadingChannels) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        IconButton(
-                            onClick = onRefreshChannels,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Refresh channels",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = "CHANNELS",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 2.dp)
+                )
             }
 
             if (channels.isEmpty()) {
@@ -294,7 +324,7 @@ fun StatusRoot(
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Surface(
-                                modifier = Modifier.size(46.dp),
+                                modifier = Modifier.size(44.dp),
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.tertiaryContainer
                             ) {
@@ -302,7 +332,8 @@ fun StatusRoot(
                                     Icon(
                                         imageVector = Icons.Rounded.Campaign,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
                             }
@@ -313,7 +344,7 @@ fun StatusRoot(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Channels you follow on WhatsApp will appear here. Tap refresh to sync.",
+                                    text = "Channels you follow on WhatsApp will appear here. Use refresh in the top bar to sync.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -322,81 +353,90 @@ fun StatusRoot(
                     }
                 }
             } else {
-                items(channels, key = { "ch_${it.jid}" }) { channel ->
+                item(key = "channels_grouped_list") {
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenChannel(channel) },
-                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
                         color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 68.dp)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(48.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.tertiaryContainer
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = channel.name.take(1).uppercase(),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        fontWeight = FontWeight.Bold
+                        Column {
+                            channels.forEachIndexed { idx, channel ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                                     )
                                 }
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 68.dp)
+                                        .clickable { onOpenChannel(channel) }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = channel.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (channel.muted) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.NotificationsOff,
-                                            contentDescription = "Muted",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(15.dp)
+                                    Surface(
+                                        modifier = Modifier.size(46.dp),
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.tertiaryContainer
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = channel.name.take(1).uppercase(),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = channel.name,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (channel.muted) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.NotificationsOff,
+                                                    contentDescription = "Muted",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+                                        val subLine = buildString {
+                                            channel.subscriberCount?.let {
+                                                append(formatCompactCount(it))
+                                                append(" followers")
+                                            }
+                                            if (channel.description.isNotBlank()) {
+                                                if (isNotEmpty()) append(" · ")
+                                                append(channel.description)
+                                            }
+                                        }.ifBlank { "WhatsApp Channel" }
+                                        Text(
+                                            text = subLine,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                                val subLine = buildString {
-                                    channel.subscriberCount?.let {
-                                        append(formatCompactCount(it))
-                                        append(" followers")
-                                    }
-                                    if (channel.description.isNotBlank()) {
-                                        if (isNotEmpty()) append(" · ")
-                                        append(channel.description)
-                                    }
-                                }.ifBlank { "WhatsApp Channel" }
-                                Text(
-                                    text = subLine,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
@@ -447,6 +487,7 @@ fun StatusViewerOverlay(
                 subtitle = formatShortTimestamp(status.timestampMs),
                 leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
                 onLeadingClick = onBack,
+                containerColor = MaterialTheme.colorScheme.surface,
                 trailingContent = {
                     if (status.isMine && onDelete != null) {
                         IconButton(onClick = { confirmDelete = true }) {
@@ -557,105 +598,95 @@ fun StatusComposerScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         FloatingPillHeader(
             title = "New Status",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onLeadingClick = onBack
+            onLeadingClick = onBack,
+            containerColor = MaterialTheme.colorScheme.surface
         )
-        Surface(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(
-                topStart = WhatsForkRadii.SheetTop,
-                topEnd = WhatsForkRadii.SheetTop
-            ),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                if (selectedImageUri != null) {
-                    Box(
+            if (selectedImageUri != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(240.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                ) {
+                    AsyncImage(
+                        model = selectedImageUri,
+                        contentDescription = "Selected status photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Surface(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(240.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        onClick = { selectedImageUri = null }
                     ) {
-                        AsyncImage(
-                            model = selectedImageUri,
-                            contentDescription = "Selected status photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Remove photo",
+                            modifier = Modifier.padding(8.dp).size(18.dp)
                         )
-                        Surface(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(10.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                            onClick = { selectedImageUri = null }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Remove photo",
-                                modifier = Modifier.padding(8.dp).size(18.dp)
-                            )
-                        }
                     }
                 }
+            }
 
-                FilledTonalButton(
-                    onClick = {
-                        imagePicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (selectedImageUri == null) "Attach a photo" else "Change photo")
-                }
+            FilledTonalButton(
+                onClick = {
+                    imagePicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (selectedImageUri == null) "Attach a photo" else "Change photo")
+            }
 
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    label = {
-                        Text(if (selectedImageUri == null) "Share a status update" else "Add a caption (optional)")
-                    },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = {
+                    Text(if (selectedImageUri == null) "Share a status update" else "Add a caption (optional)")
+                },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth()
+            )
 
-                val canPost = selectedImageUri != null || text.isNotBlank()
-                Button(
-                    onClick = {
-                        val img = selectedImageUri
-                        if (img != null) {
-                            onPostImageStatus(img, text.trim())
-                        } else if (text.isNotBlank()) {
-                            onPostTextStatus(text.trim())
-                        }
-                    },
-                    enabled = canPost,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text(if (selectedImageUri != null) "Post Photo Status" else "Post Text Status")
-                }
+            val canPost = selectedImageUri != null || text.isNotBlank()
+            Button(
+                onClick = {
+                    val img = selectedImageUri
+                    if (img != null) {
+                        onPostImageStatus(img, text.trim())
+                    } else if (text.isNotBlank()) {
+                        onPostTextStatus(text.trim())
+                    }
+                },
+                enabled = canPost,
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Text(if (selectedImageUri != null) "Post Photo Status" else "Post Text Status")
             }
         }
     }
@@ -677,157 +708,149 @@ fun ChannelDetailScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         FloatingPillHeader(
             title = channel.name,
             subtitle = channel.subscriberCount?.let { "${formatCompactCount(it)} followers" } ?: "WhatsApp Channel",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
             onLeadingClick = onBack,
+            containerColor = MaterialTheme.colorScheme.surface,
             trailingContent = {
                 IconButton(onClick = onRefresh) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Refresh channel")
                 }
             }
         )
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(
-                topStart = WhatsForkRadii.SheetTop,
-                topEnd = WhatsForkRadii.SheetTop
-            ),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
         ) {
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 48.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                item(key = "channel_actions") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (channel.description.isNotBlank()) {
-                            Text(
-                                text = channel.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            // Uncontained channel description + Mute / Unfollow actions directly on surface
+            item(key = "channel_header_info") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (channel.description.isNotBlank()) {
+                        Text(
+                            text = channel.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { onToggleMute(!channel.muted) },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f)
                         ) {
-                            FilledTonalButton(
-                                onClick = { onToggleMute(!channel.muted) },
-                                shape = CircleShape,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = if (channel.muted) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (channel.muted) "Unmute" else "Mute")
-                            }
-                            OutlinedButton(
-                                onClick = { confirmUnfollow = true },
-                                shape = CircleShape,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Unfollow", color = MaterialTheme.colorScheme.error)
-                            }
+                            Icon(
+                                imageVector = if (channel.muted) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (channel.muted) "Unmute" else "Mute")
+                        }
+                        OutlinedButton(
+                            onClick = { confirmUnfollow = true },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Unfollow", color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
+            }
 
-                if (isLoading && messages.isEmpty()) {
-                    item(key = "loading_channel") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 40.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
-                        }
+            if (isLoading && messages.isEmpty()) {
+                item(key = "loading_channel") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
                     }
-                } else if (messages.isEmpty()) {
-                    item(key = "empty_channel_msgs") {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow
+                }
+            } else if (messages.isEmpty()) {
+                item(key = "empty_channel_msgs") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Text(
+                            text = "No recent posts available in this channel.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(20.dp)
+                        )
+                    }
+                }
+            } else {
+                items(messages, key = { "cmsg_${it.serverId}" }) { msg ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "No recent posts available in this channel.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(20.dp)
+                                text = msg.text,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                        }
-                    }
-                } else {
-                    items(messages, key = { "cmsg_${it.serverId}" }) { msg ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = msg.text,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                if (msg.reactions.isNotEmpty()) {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        items(msg.reactions) { rxn ->
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                                            ) {
-                                                Text(
-                                                    text = "${rxn.emoji} ${formatCompactCount(rxn.count)}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                                )
-                                            }
+                            if (msg.reactions.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(msg.reactions) { rxn ->
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                        ) {
+                                            Text(
+                                                text = "${rxn.emoji} ${formatCompactCount(rxn.count)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
                                         }
                                     }
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = formatShortTimestamp(msg.timestampMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (msg.viewsCount > 0L) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Visibility,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = formatCompactCount(msg.viewsCount),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = formatShortTimestamp(msg.timestampMs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (msg.viewsCount > 0L) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Visibility,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = formatCompactCount(msg.viewsCount),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }

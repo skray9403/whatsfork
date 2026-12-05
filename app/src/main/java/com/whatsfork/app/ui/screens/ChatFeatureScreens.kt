@@ -59,6 +59,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -1106,43 +1110,44 @@ fun ChatsSettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val fontSizes = ChatFontSize.entries
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
         FloatingPillHeader(
             title = "Chats & Lists",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onLeadingClick = onBack
+            onLeadingClick = onBack,
+            containerColor = MaterialTheme.colorScheme.surface
         )
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(
-                topStart = WhatsForkRadii.SheetTop,
-                topEnd = WhatsForkRadii.SheetTop
-            ),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 64.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxSize()
         ) {
-            LazyColumn(
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                item(key = "manage_lists") {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenLists),
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
+            item(key = "display_group") {
+                Text(
+                    text = "DISPLAY & FILTERS",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 6.dp)
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
+                                .heightIn(min = 60.dp)
+                                .clickable(onClick = onOpenLists)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -1163,75 +1168,98 @@ fun ChatsSettingsScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
-                }
-                item {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenDefaultChatTheme),
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Default chat theme", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = ChatThemePreset.fromId(prefs.defaultChatThemeId).label,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 60.dp)
+                                .clickable(onClick = onOpenDefaultChatTheme)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Default chat theme", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = ChatThemePreset.fromId(prefs.defaultChatThemeId).label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
-                item {
-                    ToggleSettingRow(
-                        title = "Enter is send",
-                        subtitle = "Enter key will send your message",
-                        checked = prefs.enterIsSend,
-                        onCheckedChange = onToggleEnterIsSend
-                    )
+            }
+
+            item(key = "chat_toggles_group") {
+                Text(
+                    text = "CHAT BEHAVIOUR",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp)
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column {
+                        ToggleSettingRow(
+                            title = "Enter is send",
+                            subtitle = "Enter key will send your message",
+                            checked = prefs.enterIsSend,
+                            onCheckedChange = onToggleEnterIsSend
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        ToggleSettingRow(
+                            title = "Media visibility",
+                            subtitle = "Show newly downloaded media in your device's gallery",
+                            checked = prefs.mediaVisibilityDefault,
+                            onCheckedChange = onToggleMediaVisibility
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        ToggleSettingRow(
+                            title = "Keep chats archived",
+                            subtitle = "Archived chats stay archived when you receive a new message",
+                            checked = prefs.keepChatsArchived,
+                            onCheckedChange = onToggleKeepArchived
+                        )
+                    }
                 }
-                item {
-                    ToggleSettingRow(
-                        title = "Media visibility",
-                        subtitle = "Show newly downloaded media in your device's gallery",
-                        checked = prefs.mediaVisibilityDefault,
-                        onCheckedChange = onToggleMediaVisibility
-                    )
-                }
-                item {
-                    ToggleSettingRow(
-                        title = "Keep chats archived",
-                        subtitle = "Archived chats stay archived when you receive a new message",
-                        checked = prefs.keepChatsArchived,
-                        onCheckedChange = onToggleKeepArchived
-                    )
-                }
-                item {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Font size", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(6.dp))
-                            ChatFontSize.entries.forEach { size ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onSelectFontSize(size) }
-                                        .padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = prefs.chatFontSize == size,
-                                        onClick = { onSelectFontSize(size) }
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(size.label, style = MaterialTheme.typography.bodyLarge)
-                                }
-                            }
+            }
+
+            item(key = "font_size_segmented") {
+                Text(
+                    text = "FONT SIZE",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp)
+                )
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    fontSizes.forEachIndexed { index, size ->
+                        SegmentedButton(
+                            selected = prefs.chatFontSize == size,
+                            onClick = { onSelectFontSize(size) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = fontSizes.size)
+                        ) {
+                            Text(size.label)
                         }
                     }
                 }
@@ -1247,27 +1275,23 @@ private fun ToggleSettingRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

@@ -72,6 +72,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -1169,7 +1170,7 @@ fun ChatInfoScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer),
+            .background(MaterialTheme.colorScheme.surface),
         contentPadding = PaddingValues(bottom = 48.dp)
     ) {
         item(key = "top_back") {
@@ -1262,7 +1263,7 @@ fun ChatInfoScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 ChatInfoPillAction(
@@ -1296,8 +1297,8 @@ fun ChatInfoScreen(
             }
         }
 
-        // Segmented M3E Grouped List Card (Media/Docs/Links, Theme, Storage, Disappearing, Media Vis, Lock, Favourite, Mute, Status Mute, Archive)
-        item(key = "settings_group") {
+        // Grouped M3E Contact Settings Sections
+        item(key = "settings_sections") {
             val storageLabel = if (chatStorageBytes >= 1_048_576L) {
                 String.format("%.1f MB", chatStorageBytes / 1_048_576.0)
             } else {
@@ -1306,106 +1307,201 @@ fun ChatInfoScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                    .padding(horizontal = 16.dp)
             ) {
-                ChatInfoGroupedRow(
-                    icon = Icons.Rounded.Image,
-                    title = "Media, docs & links",
-                    shape = WhatsForkRadii.groupedRowShape(0, 10),
-                    trailing = {
-                        Text(
-                            text = storageLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                Text(
+                    text = "MEDIA & PERSONALISATION",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 6.dp)
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column {
+                        ChatInfoListRow(
+                            icon = Icons.Rounded.Image,
+                            title = "Media, docs & links",
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = storageLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            onClick = onOpenMediaDocsLinks
                         )
-                    },
-                    onClick = onOpenMediaDocsLinks
-                )
-                ChatInfoGroupedRow(
-                    icon = Icons.Outlined.Palette,
-                    title = "Chat theme & wallpaper",
-                    shape = WhatsForkRadii.groupedRowShape(1, 10),
-                    onClick = onOpenChatTheme
-                )
-                ChatInfoGroupedRow(
-                    icon = Icons.Rounded.Timer,
-                    title = "Disappearing messages",
-                    shape = WhatsForkRadii.groupedRowShape(2, 10),
-                    trailing = {
-                        Text(
-                            text = disappearingTimer.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                         )
-                    },
-                    onClick = onOpenDisappearing
-                )
-                ChatInfoGroupedRow(
-                    icon = Icons.Rounded.Folder,
-                    title = "Media visibility",
-                    shape = WhatsForkRadii.groupedRowShape(3, 10),
-                    trailing = {
-                        Text(
-                            text = mediaVisibility.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ChatInfoListRow(
+                            icon = Icons.Outlined.Palette,
+                            title = "Chat theme & wallpaper",
+                            trailing = {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            onClick = onOpenChatTheme
                         )
-                    },
-                    onClick = { showMediaVisDialog = true }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        ChatInfoListRow(
+                            icon = Icons.Rounded.Folder,
+                            title = "Media visibility",
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = mediaVisibility.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            onClick = { showMediaVisDialog = true }
+                        )
+                    }
+                }
+
+                Text(
+                    text = "CHAT PREFERENCES",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 6.dp)
                 )
-                ChatInfoGroupedRow(
-                    icon = Icons.Rounded.Lock,
-                    title = "Chat lock",
-                    shape = WhatsForkRadii.groupedRowShape(4, 10),
-                    trailing = {
-                        Switch(checked = isLocked, onCheckedChange = onToggleChatLock)
-                    },
-                    onClick = { onToggleChatLock(!isLocked) }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column {
+                        ChatInfoListRow(
+                            icon = Icons.Rounded.Timer,
+                            title = "Disappearing messages",
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = disappearingTimer.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            onClick = onOpenDisappearing
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        ChatInfoListRow(
+                            icon = Icons.Rounded.Lock,
+                            title = "Chat lock",
+                            trailing = {
+                                Switch(checked = isLocked, onCheckedChange = onToggleChatLock)
+                            },
+                            onClick = { onToggleChatLock(!isLocked) }
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        ChatInfoListRow(
+                            icon = if (isFavourite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            title = "Favourite",
+                            trailing = {
+                                Switch(checked = isFavourite, onCheckedChange = onToggleFavourite)
+                            },
+                            onClick = { onToggleFavourite(!isFavourite) }
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        ChatInfoListRow(
+                            icon = Icons.Outlined.Archive,
+                            title = "Archive",
+                            trailing = {
+                                Switch(checked = isArchived, onCheckedChange = onToggleArchive)
+                            },
+                            onClick = { onToggleArchive(!isArchived) }
+                        )
+                    }
+                }
+
+                Text(
+                    text = "NOTIFICATIONS & SAFETY",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 6.dp)
                 )
-                ChatInfoGroupedRow(
-                    icon = if (isFavourite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    title = "Favourite",
-                    shape = WhatsForkRadii.groupedRowShape(5, 10),
-                    trailing = {
-                        Switch(checked = isFavourite, onCheckedChange = onToggleFavourite)
-                    },
-                    onClick = { onToggleFavourite(!isFavourite) }
-                )
-                ChatInfoGroupedRow(
-                    icon = Icons.Outlined.Notifications,
-                    title = "Mute notifications",
-                    shape = WhatsForkRadii.groupedRowShape(6, 10),
-                    trailing = {
-                        Switch(checked = isMuted, onCheckedChange = onToggleMute)
-                    },
-                    onClick = { onToggleMute(!isMuted) }
-                )
-                ChatInfoGroupedRow(
-                    icon = Icons.Outlined.NotificationsOff,
-                    title = "Mute status updates",
-                    shape = WhatsForkRadii.groupedRowShape(7, 10),
-                    trailing = {
-                        Switch(checked = isStatusMuted, onCheckedChange = onToggleStatusMute)
-                    },
-                    onClick = { onToggleStatusMute(!isStatusMuted) }
-                )
-                ChatInfoGroupedRow(
-                    icon = Icons.Outlined.Archive,
-                    title = "Archive",
-                    shape = WhatsForkRadii.groupedRowShape(8, 10),
-                    trailing = {
-                        Switch(checked = isArchived, onCheckedChange = onToggleArchive)
-                    },
-                    onClick = { onToggleArchive(!isArchived) }
-                )
-                ChatInfoGroupedRow(
-                    icon = Icons.Outlined.Block,
-                    title = if (isBlocked) "Unblock contact" else "Block contact",
-                    isDestructive = !isBlocked,
-                    shape = WhatsForkRadii.groupedRowShape(9, 10),
-                    onClick = { onToggleBlock(!isBlocked) }
-                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column {
+                        ChatInfoListRow(
+                            icon = Icons.Outlined.Notifications,
+                            title = "Mute notifications",
+                            trailing = {
+                                Switch(checked = isMuted, onCheckedChange = onToggleMute)
+                            },
+                            onClick = { onToggleMute(!isMuted) }
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        ChatInfoListRow(
+                            icon = Icons.Outlined.NotificationsOff,
+                            title = "Mute status updates",
+                            trailing = {
+                                Switch(checked = isStatusMuted, onCheckedChange = onToggleStatusMute)
+                            },
+                            onClick = { onToggleStatusMute(!isStatusMuted) }
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        ChatInfoListRow(
+                            icon = Icons.Outlined.Block,
+                            title = if (isBlocked) "Unblock contact" else "Block contact",
+                            isDestructive = !isBlocked,
+                            onClick = { onToggleBlock(!isBlocked) }
+                        )
+                    }
+                }
             }
         }
 
@@ -1416,8 +1512,8 @@ fun ChatInfoScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest
+                shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
@@ -1505,8 +1601,8 @@ fun ChatInfoScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest
+                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
                             Text(
@@ -1540,7 +1636,7 @@ fun ChatInfoScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 1.dp),
                         shape = WhatsForkRadii.groupedRowShape(idx, groupInfo.participants.size),
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
                         Row(
                             modifier = Modifier
@@ -1653,45 +1749,38 @@ private fun ChatInfoPillAction(
 }
 
 @Composable
-private fun ChatInfoGroupedRow(
+private fun ChatInfoListRow(
     icon: ImageVector,
     title: String,
-    shape: RoundedCornerShape,
     isDestructive: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        onClick = onClick
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 58.dp)
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
-            )
-            Spacer(Modifier.width(16.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = tint,
-                modifier = Modifier.weight(1f)
-            )
-            if (trailing != null) {
-                Spacer(Modifier.width(8.dp))
-                trailing()
-            }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(Modifier.width(16.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = tint,
+            modifier = Modifier.weight(1f)
+        )
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
         }
     }
 }
