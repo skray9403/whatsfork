@@ -445,7 +445,7 @@ fun ChatDetailScreen(
                                                     playingMsgId = null
                                                 } else {
                                                     playingMsgId = msg.clientMsgId
-                                                    voicePlayer.play(msg.mediaPath) {
+                                                    voicePlayer.toggle(msg.mediaPath) {
                                                         playingMsgId = null
                                                     }
                                                 }
@@ -506,10 +506,10 @@ fun ChatDetailScreen(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primary,
                                 onClick = {
-                                    val rec = recorder.stopAndSave()
+                                    val rec = recorder.stop()
                                     isRecording = false
                                     if (rec != null) {
-                                        onSendVoiceNote(rec.file, rec.durationSecs, rec.mimeType)
+                                        onSendVoiceNote(rec.file, rec.durationSec, rec.mimeType)
                                     }
                                 }
                             ) {

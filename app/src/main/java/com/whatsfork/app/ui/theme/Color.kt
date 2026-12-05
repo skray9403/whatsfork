@@ -87,7 +87,9 @@ data class WhatsForkSemanticColors(
     val receiptRead: Color,
     val encryptionAccent: Color,
     val swipeArchiveBg: Color,
-    val swipeDeleteBg: Color
+    val swipeDeleteBg: Color,
+    val statusRingUnviewed: Color,
+    val statusRingViewed: Color
 )
 
 val LightSemanticColors = WhatsForkSemanticColors(
@@ -97,7 +99,9 @@ val LightSemanticColors = WhatsForkSemanticColors(
     receiptRead = Color(0xFF4F6346),
     encryptionAccent = Color(0xFF1E8E3E),
     swipeArchiveBg = Color(0xFF386666),
-    swipeDeleteBg = Color(0xFFB3261E)
+    swipeDeleteBg = Color(0xFFB3261E),
+    statusRingUnviewed = Color(0xFF4F6346),
+    statusRingViewed = Color(0xFFC5C8BC)
 )
 
 val DarkSemanticColors = WhatsForkSemanticColors(
@@ -107,7 +111,9 @@ val DarkSemanticColors = WhatsForkSemanticColors(
     receiptRead = Color(0xFFB5CFA6),
     encryptionAccent = Color(0xFF81C995),
     swipeArchiveBg = Color(0xFFA0CFCF),
-    swipeDeleteBg = Color(0xFFF2B8B5)
+    swipeDeleteBg = Color(0xFFF2B8B5),
+    statusRingUnviewed = Color(0xFFB5CFA6),
+    statusRingViewed = Color(0xFF44483E)
 )
 
 val LocalWhatsForkSemantics = staticCompositionLocalOf { LightSemanticColors }

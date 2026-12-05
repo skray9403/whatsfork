@@ -253,19 +253,21 @@ fun ChatsRoot(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
+                                        val syncProgress = if (historySyncState.totalChats > 0) (historySyncState.syncedChats.toFloat() / historySyncState.totalChats.toFloat()).coerceIn(0f, 1f) else 0f
                                         Text(
-                                            text = historySyncState.label,
+                                            text = "Syncing history (${historySyncState.syncedMessages} msgs)",
                                             style = MaterialTheme.typography.labelLarge
                                         )
                                         Text(
-                                            text = "${(historySyncState.progress * 100).toInt()}%",
+                                            text = "${(syncProgress * 100).toInt()}%",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                     Spacer(Modifier.height(8.dp))
+                                    val barProgress = if (historySyncState.totalChats > 0) (historySyncState.syncedChats.toFloat() / historySyncState.totalChats.toFloat()).coerceIn(0f, 1f) else 0f
                                     LinearProgressIndicator(
-                                        progress = { historySyncState.progress },
+                                        progress = { barProgress },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(6.dp)
