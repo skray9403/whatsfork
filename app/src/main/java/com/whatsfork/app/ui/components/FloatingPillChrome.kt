@@ -34,7 +34,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import java.io.File
 import com.whatsfork.app.ui.theme.googleMessagesAvatarColors
 
 /**
@@ -47,6 +50,7 @@ fun FloatingPillHeader(
     subtitle: String? = null,
     statusColor: Color? = null,
     avatarKey: String? = null,
+    avatarPath: String? = null,
     isGroupAvatar: Boolean = false,
     subtitleAccent: Boolean = false,
     onTitleClick: (() -> Unit)? = null,
@@ -109,6 +113,12 @@ fun FloatingPillHeader(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             when {
+                                !avatarPath.isNullOrBlank() -> AsyncImage(
+                                    model = File(avatarPath),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                                 isGroupAvatar -> Icon(
                                     imageVector = Icons.Rounded.Group,
                                     contentDescription = null,

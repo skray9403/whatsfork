@@ -96,6 +96,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
+import com.whatsfork.app.data.preferences.DisappearingTimer
+import com.whatsfork.app.data.preferences.MediaVisibilityOption
 import com.whatsfork.app.util.ContactPhoneFormatter
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.SolidColor
@@ -150,11 +161,16 @@ fun ChatDetailScreen(
     onRetryUndecryptable: (MessageEntity) -> Unit,
     onOpenMedia: (MessageEntity) -> Unit,
     onOpenChatInfo: () -> Unit,
+    onOpenMediaDocsLinks: () -> Unit = {},
     onBack: () -> Unit,
+    avatarPath: String? = null,
+    onRequestAvatar: () -> Unit = {},
+    wallpaperUri: String? = null,
     typingState: String? = null,
     showBackPill: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    LaunchedEffect(chat?.jid) { onRequestAvatar() }
     var draftText by remember { mutableStateOf("") }
     var replyingToMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var editingMsg by remember { mutableStateOf<MessageEntity?>(null) }
@@ -265,6 +281,7 @@ fun ChatDetailScreen(
                 title = chat?.let { ContactPhoneFormatter.formatChatTitle(it.displayName, it.jid, it.phoneNumber) } ?: "Chat",
                 subtitle = headerSubtitle,
                 avatarKey = chat?.jid ?: "chat",
+                avatarPath = avatarPath,
                 isGroupAvatar = chat?.isGroup == true,
                 subtitleAccent = typingState != null,
                 onTitleClick = onOpenChatInfo,
@@ -299,6 +316,13 @@ fun ChatDetailScreen(
                             onDismissRequest = { showOverflowMenu = false }
                         ) {
                             DropdownMenuItem(
+                                text = { Text("Media, docs & links") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenMediaDocsLinks()
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Details") },
                                 onClick = {
                                     showOverflowMenu = false
@@ -317,7 +341,7 @@ fun ChatDetailScreen(
                 }
             )
 
-            // 1:1 Rounded-top `surfaceContainerLowest` conversation sheet (matches 1000126105.png & 1000126107.png)
+            // 1:1 Rounded-top `surfaceContainerLowest` conversation sheet (with optional chat wallpaper)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -328,7 +352,22 @@ fun ChatDetailScreen(
                 ),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest
             ) {
-                Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (!wallpaperUri.isNullOrBlank()) {
+                        val darkWall = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+                        AsyncImage(
+                            model = Uri.parse(wallpaperUri),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = if (darkWall) 0.42f else 0.16f))
+                        )
+                    }
+                    Column(modifier = Modifier.fillMaxSize()) {
                     if (messages.isEmpty()) {
                         Box(
                             modifier = Modifier
@@ -805,10 +844,11 @@ fun ChatDetailScreen(
                         }
                     }
                 }
+                }
             }
         }
 
-        // 1:1 Blurred long-press overlay with floating reaction bar + sharp bubble + M3E action card
+        // M3 Expressive darkened-scrim long-press overlay with floating reaction bar + sharp bubble + M3E action card
         selectedContextMsg?.let { msg ->
             CascadingMessageContextMenu(
                 caption = msg.body.ifBlank { msg.mediaLabel ?: msg.fileName ?: "Message" },
@@ -843,115 +883,85 @@ fun ChatDetailScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .padding(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .padding(bottom = 18.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Attach",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                @Composable
+                fun CleanAttachAction(
+                    label: String,
+                    icon: androidx.compose.ui.graphics.vector.ImageVector,
+                    bg: Color,
+                    fg: Color,
+                    onClick: () -> Unit
                 ) {
-                    @Composable
-                    fun AttachTile(
-                        title: String,
-                        subtitle: String,
-                        icon: androidx.compose.ui.graphics.vector.ImageVector,
-                        containerColor: Color,
-                        contentColor: Color,
-                        onClick: () -> Unit
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(onClick = onClick)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Surface(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            onClick = onClick
+                            modifier = Modifier.size(56.dp),
+                            shape = CircleShape,
+                            color = bg
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 18.dp, horizontal = 10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Surface(
-                                    modifier = Modifier.size(56.dp),
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = containerColor
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = title,
-                                            tint = contentColor,
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    }
-                                }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = title,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = subtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = fg,
+                                    modifier = Modifier.size(24.dp)
+                                )
                             }
                         }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
-
-                    AttachTile(
-                        title = "Gallery",
-                        subtitle = "Photos & videos",
-                        icon = Icons.Rounded.PhotoLibrary,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        onClick = {
-                            showAttachSheet = false
-                            visualMediaPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
-                        }
-                    )
-                    AttachTile(
-                        title = "Document",
-                        subtitle = "PDF & files",
-                        icon = Icons.Rounded.Description,
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        onClick = {
-                            showAttachSheet = false
-                            documentPicker.launch(arrayOf("*/*"))
-                        }
-                    )
-                    AttachTile(
-                        title = "Poll",
-                        subtitle = "Ask group",
-                        icon = Icons.Rounded.Poll,
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        onClick = {
-                            showAttachSheet = false
-                            showPollDialog = true
-                        }
-                    )
                 }
+
+                CleanAttachAction(
+                    label = "Gallery",
+                    icon = Icons.Rounded.PhotoLibrary,
+                    bg = MaterialTheme.colorScheme.primaryContainer,
+                    fg = MaterialTheme.colorScheme.onPrimaryContainer,
+                    onClick = {
+                        showAttachSheet = false
+                        visualMediaPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    }
+                )
+                CleanAttachAction(
+                    label = "Document",
+                    icon = Icons.Rounded.Description,
+                    bg = MaterialTheme.colorScheme.secondaryContainer,
+                    fg = MaterialTheme.colorScheme.onSecondaryContainer,
+                    onClick = {
+                        showAttachSheet = false
+                        documentPicker.launch(arrayOf("*/*"))
+                    }
+                )
+                CleanAttachAction(
+                    label = "Poll",
+                    icon = Icons.Rounded.Poll,
+                    bg = MaterialTheme.colorScheme.tertiaryContainer,
+                    fg = MaterialTheme.colorScheme.onTertiaryContainer,
+                    onClick = {
+                        showAttachSheet = false
+                        showPollDialog = true
+                    }
+                )
             }
         }
     }
@@ -1111,12 +1121,27 @@ fun MediaViewerOverlay(
 @Composable
 fun ChatInfoScreen(
     chat: ChatEntity?,
+    avatarPath: String? = null,
+    onRequestAvatar: () -> Unit = {},
+    onOpenAvatarViewer: (String) -> Unit = {},
     groupInfo: WaGroupInfo? = null,
+    chatStorageBytes: Long = 0L,
+    disappearingTimer: DisappearingTimer = DisappearingTimer.OFF,
+    mediaVisibility: MediaVisibilityOption = MediaVisibilityOption.DEFAULT,
+    isLocked: Boolean = false,
+    isFavourite: Boolean = false,
+    isStatusMuted: Boolean = false,
     onTogglePin: (Boolean) -> Unit = {},
     onToggleMute: (Boolean) -> Unit,
     onToggleArchive: (Boolean) -> Unit,
     onSearchInChat: () -> Unit = {},
-    onOpenAppearance: () -> Unit = {},
+    onOpenMediaDocsLinks: () -> Unit = {},
+    onOpenChatTheme: () -> Unit = {},
+    onOpenDisappearing: () -> Unit = {},
+    onSelectMediaVisibility: (MediaVisibilityOption) -> Unit = {},
+    onToggleChatLock: (Boolean) -> Unit = {},
+    onToggleFavourite: (Boolean) -> Unit = {},
+    onToggleStatusMute: (Boolean) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1124,10 +1149,12 @@ fun ChatInfoScreen(
     val semantics = LocalWhatsForkSemantics.current
     val context = LocalContext.current
     val (avatarBg, avatarFg) = googleMessagesAvatarColors(chat?.jid ?: "chat", isDark)
-    val displayName = chat?.displayName ?: "Contact"
+    val displayName = chat?.let { ContactPhoneFormatter.formatChatTitle(it.displayName, it.jid, it.phoneNumber) } ?: "Contact"
     val isPinned = chat?.isPinned == true
     val isMuted = chat?.isMuted == true
     val isArchived = chat?.isArchived == true
+    LaunchedEffect(chat?.jid) { onRequestAvatar() }
+    var showMediaVisDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -1162,12 +1189,24 @@ fun ChatInfoScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Surface(
-                    modifier = Modifier.size(88.dp),
+                    modifier = Modifier
+                        .size(88.dp)
+                        .then(
+                            if (!avatarPath.isNullOrBlank()) {
+                                Modifier.clickable { onOpenAvatarViewer(avatarPath) }
+                            } else Modifier
+                        ),
                     shape = CircleShape,
                     color = avatarBg
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         when {
+                            !avatarPath.isNullOrBlank() -> AsyncImage(
+                                model = File(avatarPath),
+                                contentDescription = "Profile photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
                             chat?.isGroup == true -> Icon(
                                 imageVector = Icons.Rounded.Group,
                                 contentDescription = null,
@@ -1247,8 +1286,13 @@ fun ChatInfoScreen(
             }
         }
 
-        // 1:1 Segmented M3E Grouped List Card 1 (2dp vertical spacing, 20dp outer / 4dp inner)
+        // Segmented M3E Grouped List Card (Media/Docs/Links, Theme, Storage, Disappearing, Media Vis, Lock, Favourite, Mute, Status Mute, Archive)
         item(key = "settings_group") {
+            val storageLabel = if (chatStorageBytes >= 1_048_576L) {
+                String.format("%.1f MB", chatStorageBytes / 1_048_576.0)
+            } else {
+                "${(chatStorageBytes / 1024L)} KB"
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1256,33 +1300,90 @@ fun ChatInfoScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 ChatInfoGroupedRow(
+                    icon = Icons.Rounded.Image,
+                    title = "Media, docs & links",
+                    shape = WhatsForkRadii.groupedRowShape(0, 10),
+                    trailing = {
+                        Text(
+                            text = storageLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    onClick = onOpenMediaDocsLinks
+                )
+                ChatInfoGroupedRow(
                     icon = Icons.Outlined.Palette,
-                    title = "Chat theme",
-                    shape = WhatsForkRadii.groupedRowShape(0, 5),
-                    onClick = onOpenAppearance
+                    title = "Chat theme & wallpaper",
+                    shape = WhatsForkRadii.groupedRowShape(1, 10),
+                    onClick = onOpenChatTheme
+                )
+                ChatInfoGroupedRow(
+                    icon = Icons.Rounded.Timer,
+                    title = "Disappearing messages",
+                    shape = WhatsForkRadii.groupedRowShape(2, 10),
+                    trailing = {
+                        Text(
+                            text = disappearingTimer.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    onClick = onOpenDisappearing
+                )
+                ChatInfoGroupedRow(
+                    icon = Icons.Rounded.Folder,
+                    title = "Media visibility",
+                    shape = WhatsForkRadii.groupedRowShape(3, 10),
+                    trailing = {
+                        Text(
+                            text = mediaVisibility.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    onClick = { showMediaVisDialog = true }
+                )
+                ChatInfoGroupedRow(
+                    icon = Icons.Rounded.Lock,
+                    title = "Chat lock",
+                    shape = WhatsForkRadii.groupedRowShape(4, 10),
+                    trailing = {
+                        Switch(checked = isLocked, onCheckedChange = onToggleChatLock)
+                    },
+                    onClick = { onToggleChatLock(!isLocked) }
+                )
+                ChatInfoGroupedRow(
+                    icon = if (isFavourite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    title = "Favourite",
+                    shape = WhatsForkRadii.groupedRowShape(5, 10),
+                    trailing = {
+                        Switch(checked = isFavourite, onCheckedChange = onToggleFavourite)
+                    },
+                    onClick = { onToggleFavourite(!isFavourite) }
                 )
                 ChatInfoGroupedRow(
                     icon = Icons.Outlined.Notifications,
                     title = "Mute notifications",
-                    shape = WhatsForkRadii.groupedRowShape(1, 5),
+                    shape = WhatsForkRadii.groupedRowShape(6, 10),
                     trailing = {
                         Switch(checked = isMuted, onCheckedChange = onToggleMute)
                     },
                     onClick = { onToggleMute(!isMuted) }
                 )
                 ChatInfoGroupedRow(
-                    icon = Icons.Outlined.PushPin,
-                    title = "Pin conversation",
-                    shape = WhatsForkRadii.groupedRowShape(2, 5),
+                    icon = Icons.Outlined.NotificationsOff,
+                    title = "Mute status updates",
+                    shape = WhatsForkRadii.groupedRowShape(7, 10),
                     trailing = {
-                        Switch(checked = isPinned, onCheckedChange = onTogglePin)
+                        Switch(checked = isStatusMuted, onCheckedChange = onToggleStatusMute)
                     },
-                    onClick = { onTogglePin(!isPinned) }
+                    onClick = { onToggleStatusMute(!isStatusMuted) }
                 )
                 ChatInfoGroupedRow(
                     icon = Icons.Outlined.Archive,
                     title = "Archive",
-                    shape = WhatsForkRadii.groupedRowShape(3, 5),
+                    shape = WhatsForkRadii.groupedRowShape(8, 10),
                     trailing = {
                         Switch(checked = isArchived, onCheckedChange = onToggleArchive)
                     },
@@ -1292,7 +1393,7 @@ fun ChatInfoScreen(
                     icon = Icons.Outlined.Block,
                     title = "Block and report spam",
                     isDestructive = true,
-                    shape = WhatsForkRadii.groupedRowShape(4, 5),
+                    shape = WhatsForkRadii.groupedRowShape(9, 10),
                     onClick = {
                         Toast.makeText(
                             context,
@@ -1461,6 +1562,41 @@ fun ChatInfoScreen(
                 }
             }
         }
+    }
+    if (showMediaVisDialog) {
+        AlertDialog(
+            onDismissRequest = { showMediaVisDialog = false },
+            title = { Text("Show newly downloaded media from this chat in your device's gallery?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MediaVisibilityOption.entries.forEach { opt ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectMediaVisibility(opt)
+                                    showMediaVisDialog = false
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = mediaVisibility == opt,
+                                onClick = {
+                                    onSelectMediaVisibility(opt)
+                                    showMediaVisDialog = false
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(opt.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMediaVisDialog = false }) { Text("Close") }
+            }
+        )
     }
 }
 

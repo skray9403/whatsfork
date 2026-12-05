@@ -28,12 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DonutLarge
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,11 +53,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Yumeiro-style compact, theme-aware, reactive 3-tab floating capsule dock
+ * Yumeiro-style compact, theme-aware 2-tab floating capsule dock (`Chats` | `Status`)
  * paired with a detached 60dp circular action FAB on the right.
- *
- * Rendered consistently across Chats, Status, and Settings with generous
- * outer padding so drop shadows are never clipped into rectangles.
+ * Settings lives in the top-right profile avatar to keep the bottom dock clean and focused.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -71,29 +66,18 @@ fun WhatsForkFloatingDock(
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    // 100% opaque solid Material 3 dock surface (zero glassy alpha, zero border stroke)
     val dockBg = if (isDark) {
         MaterialTheme.colorScheme.surfaceContainerHigh
     } else {
         MaterialTheme.colorScheme.surfaceContainerLowest
     }
     val fabIcon = when (activeTab) {
-        RootTab.CHATS -> Icons.Outlined.ChatBubbleOutline
         RootTab.STATUS -> Icons.Rounded.Edit
-        RootTab.SETTINGS -> Icons.Rounded.Search
+        else -> Icons.Outlined.ChatBubbleOutline
     }
     val fabContentDesc = when (activeTab) {
-        RootTab.CHATS -> "Start chat"
         RootTab.STATUS -> "New status"
-        RootTab.SETTINGS -> "Search"
-    }
-    val fabBg = when (activeTab) {
-        RootTab.CHATS, RootTab.STATUS -> MaterialTheme.colorScheme.secondaryContainer
-        RootTab.SETTINGS -> dockBg
-    }
-    val fabTint = when (activeTab) {
-        RootTab.CHATS, RootTab.STATUS -> MaterialTheme.colorScheme.onSecondaryContainer
-        RootTab.SETTINGS -> MaterialTheme.colorScheme.onSurface
+        else -> "Start chat"
     }
 
     val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
@@ -136,17 +120,10 @@ fun WhatsForkFloatingDock(
                         selected = activeTab == RootTab.STATUS,
                         onClick = { onSelectTab(RootTab.STATUS) }
                     )
-                    DockTabItem(
-                        label = "Settings",
-                        selectedIcon = Icons.Rounded.Settings,
-                        unselectedIcon = Icons.Outlined.Settings,
-                        selected = activeTab == RootTab.SETTINGS,
-                        onClick = { onSelectTab(RootTab.SETTINGS) }
-                    )
                 }
             }
 
-            // Detached 60dp circular action FAB (matches YumeiroFloatingDock)
+            // Detached 60dp circular action FAB
             val fabInteraction = remember { MutableInteractionSource() }
             val fabPressed by fabInteraction.collectIsPressedAsState()
             val fabScale by animateFloatAsState(
@@ -163,7 +140,7 @@ fun WhatsForkFloatingDock(
                     }
                     .semantics { contentDescription = fabContentDesc },
                 shape = CircleShape,
-                color = fabBg,
+                color = MaterialTheme.colorScheme.secondaryContainer,
                 shadowElevation = if (isDark) 10.dp else 6.dp,
                 onClick = onActionClick,
                 interactionSource = fabInteraction
@@ -172,7 +149,7 @@ fun WhatsForkFloatingDock(
                     Icon(
                         imageVector = fabIcon,
                         contentDescription = null,
-                        tint = fabTint,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -213,7 +190,7 @@ private fun DockTabItem(
         label = "dock_content_color_$label"
     )
     val hPad by animateDpAsState(
-        targetValue = if (selected) 16.dp else 12.dp,
+        targetValue = if (selected) 18.dp else 14.dp,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
         label = "dock_hpad_$label"
     )

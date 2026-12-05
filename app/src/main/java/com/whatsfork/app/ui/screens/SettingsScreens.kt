@@ -1,6 +1,19 @@
 package com.whatsfork.app.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.launch
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.clickable
@@ -56,6 +69,9 @@ import com.whatsfork.app.ui.components.FloatingPillHeader
 import com.whatsfork.app.ui.theme.WhatsForkRadii
 
 enum class SettingsSubRoute(val title: String) {
+    PROFILE("Profile"),
+    CHATS("Chats"),
+    LISTS("Lists"),
     CONNECTION("Connection & OEM"),
     NOTIFICATIONS("Notifications"),
     PRIVACY("Privacy & Security"),
@@ -68,24 +84,79 @@ enum class SettingsSubRoute(val title: String) {
 fun SettingsRoot(
     connectionState: ConnectionState,
     onOpenSubRoute: (SettingsSubRoute) -> Unit,
+    onSyncContacts: suspend () -> Int = { 0 },
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            scope.launch {
+                val count = onSyncContacts()
+                Toast.makeText(
+                    context,
+                    if (count > 0) "Synced contacts ($count chats updated)" else "Contacts synced",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            Toast.makeText(context, "Contacts permission denied", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val rows = listOf(
-        Triple(SettingsSubRoute.CONNECTION, Icons.Rounded.Wifi, "Status: ${connectionState.name}"),
-        Triple(SettingsSubRoute.NOTIFICATIONS, Icons.Rounded.Notifications, "Split Message & Service channels"),
+        Triple(SettingsSubRoute.PROFILE, Icons.Rounded.Person, "Name, about & profile info"),
+        Triple(SettingsSubRoute.CHATS, Icons.Rounded.ChatBubbleOutline, "Theme, font size, enter is send, media visibility"),
+        Triple(SettingsSubRoute.LISTS, Icons.Rounded.FilterList, "Filter presets & custom chat lists"),
+        Triple(SettingsSubRoute.APPEARANCE, Icons.Rounded.Palette, "App theme, default chat theme & motion"),
+        Triple(SettingsSubRoute.NOTIFICATIONS, Icons.Rounded.Notifications, "Tones, reactions, high priority & channels"),
         Triple(SettingsSubRoute.PRIVACY, Icons.Rounded.Lock, "App lock, lock screen, unlink"),
         Triple(SettingsSubRoute.STORAGE, Icons.Rounded.Storage, "Decrypted media cache"),
-        Triple(SettingsSubRoute.APPEARANCE, Icons.Rounded.Palette, "Theme & reduced motion"),
+        Triple(SettingsSubRoute.CONNECTION, Icons.Rounded.Wifi, "Status: ${connectionState.name}"),
         Triple(SettingsSubRoute.ABOUT, Icons.Rounded.Info, "Ban/ToS disclosure & scope")
     )
 
     Column(modifier = modifier.fillMaxSize()) {
-        FloatingPillHeader(title = "Settings")
+        FloatingPillHeader(
+            title = "Settings",
+            leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
+            onLeadingClick = onBack
+        )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            item(key = "sync_contacts_row") {
+                SettingsGroupRow(
+                    title = "Sync Device Contacts",
+                    subtitle = "Match phone numbers with your Android address book",
+                    icon = Icons.Rounded.Contacts,
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    onClick = {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.READ_CONTACTS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            scope.launch {
+                                val count = onSyncContacts()
+                                Toast.makeText(
+                                    context,
+                                    if (count > 0) "Synced contacts ($count chats updated)" else "Contacts already up to date",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        } else {
+                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        }
+                    }
+                )
+                Spacer(Modifier.heightIn(min = 10.dp))
+            }
             items(rows.size) { index ->
                 val (route, icon, subtitle) = rows[index]
                 SettingsGroupRow(

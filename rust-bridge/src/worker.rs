@@ -29,7 +29,11 @@ use whatsapp_rust::send::{EditOptions, RevokeType};
 use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::types::events::{Event, EventHandler};
 use whatsapp_rust::wacore::store::DevicePropsOverride;
+use whatsapp_rust::wacore_binary::JidExt;
 use whatsapp_rust::wacore_binary::jid::Jid;
+use whatsapp_rust::{
+    ProfilePictureLookup, ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType,
+};
 use whatsapp_rust::waproto::buffa::{Message as _, MessageField};
 use whatsapp_rust::waproto::whatsapp as wa;
 
@@ -104,6 +108,8 @@ pub struct BridgeCommand {
     pub poll_options: Option<Vec<String>>,
     #[serde(default)]
     pub selectable_count: Option<u32>,
+    #[serde(default)]
+    pub preview: Option<bool>,
 }
 
 fn generate_message_secret() -> Vec<u8> {
@@ -1256,6 +1262,106 @@ impl BridgeRuntime {
                         .unwrap_or_default();
                     Ok(serde_json::to_vec(&json!({ "contacts": list }))?)
                 }
+                "GET_PROFILE_PICTURE" => {
+                    let raw_jid = cmd.chat_jid.as_deref().unwrap_or("").trim();
+                    let target_jid = if raw_jid.is_empty() || raw_jid.eq_ignore_ascii_case("me") {
+                        match client.pn() {
+                            Some(pn) => pn.to_non_ad(),
+                            None => {
+                                return Ok(serde_json::to_vec(&json!({
+                                    "ok": true,
+                                    "found": false,
+                                }))?);
+                            }
+                        }
+                    } else {
+                        raw_jid.parse::<Jid>().context("invalid chatJid for GET_PROFILE_PICTURE")?
+                    };
+                    let target = if target_jid.is_group() {
+                        ProfilePictureTarget::Group(&target_jid)
+                    } else {
+                        ProfilePictureTarget::Contact(&target_jid)
+                    };
+                    let pic_type = if cmd.preview.unwrap_or(true) {
+                        ProfilePictureType::Preview
+                    } else {
+                        ProfilePictureType::Full
+                    };
+                    match client
+                        .pictures()
+                        .lookup(ProfilePictureRequest::new(target, pic_type))
+                        .await
+                    {
+                        Ok(ProfilePictureLookup::Found(pic)) => Ok(serde_json::to_vec(&json!({
+                            "ok": true,
+                            "found": true,
+                            "id": pic.id,
+                            "url": pic.url,
+                        }))?),
+                        Ok(_) => Ok(serde_json::to_vec(&json!({
+                            "ok": true,
+                            "found": false,
+                        }))?),
+                        Err(e) => Ok(serde_json::to_vec(&json!({
+                            "ok": true,
+                            "found": false,
+                            "error": e.to_string(),
+                        }))?),
+                    }
+                }
+                "SET_PROFILE_PICTURE" => {
+                    let path = cmd
+                        .file_path
+                        .as_deref()
+                        .context("SET_PROFILE_PICTURE requires filePath")?;
+                    let bytes = tokio::fs::read(path)
+                        .await
+                        .with_context(|| format!("failed reading profile picture {path}"))?;
+                    let raw_jid = cmd.chat_jid.as_deref().unwrap_or("").trim();
+                    let resp = if !raw_jid.is_empty() && raw_jid.ends_with("@g.us") {
+                        let group_jid: Jid = raw_jid
+                            .parse()
+                            .context("invalid group chatJid for SET_PROFILE_PICTURE")?;
+                        client
+                            .groups()
+                            .set_profile_picture(group_jid, bytes)
+                            .await
+                            .map_err(|e| anyhow!("set group profile picture failed: {e}"))?
+                    } else {
+                        client
+                            .profile()
+                            .set_profile_picture(bytes)
+                            .await
+                            .map_err(|e| anyhow!("set own profile picture failed: {e}"))?
+                    };
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "id": resp.id,
+                    }))?)
+                }
+                "REMOVE_PROFILE_PICTURE" => {
+                    let raw_jid = cmd.chat_jid.as_deref().unwrap_or("").trim();
+                    let resp = if !raw_jid.is_empty() && raw_jid.ends_with("@g.us") {
+                        let group_jid: Jid = raw_jid
+                            .parse()
+                            .context("invalid group chatJid for REMOVE_PROFILE_PICTURE")?;
+                        client
+                            .groups()
+                            .remove_profile_picture(group_jid)
+                            .await
+                            .map_err(|e| anyhow!("remove group profile picture failed: {e}"))?
+                    } else {
+                        client
+                            .profile()
+                            .remove_profile_picture()
+                            .await
+                            .map_err(|e| anyhow!("remove own profile picture failed: {e}"))?
+                    };
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "id": resp.id,
+                    }))?)
+                }
                 other => bail!("unsupported bridge command: {other}"),
             }
         })
@@ -1271,6 +1377,30 @@ mod tests {
         let rt = BridgeRuntime::new().unwrap();
         let err = rt.send_command(br#"{"type":"DOES_NOT_EXIST"}"#).unwrap_err();
         assert!(err.to_string().contains("bridge not initialized"));
+    }
+
+    #[test]
+    fn profile_picture_commands_deserialize() {
+        let get_pic: BridgeCommand = serde_json::from_str(
+            r#"{"type":"GET_PROFILE_PICTURE","chatJid":"123@s.whatsapp.net","preview":false}"#,
+        )
+        .unwrap();
+        assert_eq!(get_pic.kind, "GET_PROFILE_PICTURE");
+        assert_eq!(get_pic.chat_jid.as_deref(), Some("123@s.whatsapp.net"));
+        assert_eq!(get_pic.preview, Some(false));
+
+        let set_pic: BridgeCommand = serde_json::from_str(
+            r#"{"type":"SET_PROFILE_PICTURE","filePath":"/tmp/avatar.jpg"}"#,
+        )
+        .unwrap();
+        assert_eq!(set_pic.kind, "SET_PROFILE_PICTURE");
+        assert_eq!(set_pic.file_path.as_deref(), Some("/tmp/avatar.jpg"));
+
+        let rem_pic: BridgeCommand = serde_json::from_str(
+            r#"{"type":"REMOVE_PROFILE_PICTURE"}"#,
+        )
+        .unwrap();
+        assert_eq!(rem_pic.kind, "REMOVE_PROFILE_PICTURE");
     }
 
     #[test]

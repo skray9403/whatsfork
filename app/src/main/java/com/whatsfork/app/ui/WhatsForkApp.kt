@@ -57,7 +57,15 @@ import com.whatsfork.app.ui.screens.AppLockGate
 import com.whatsfork.app.ui.screens.AppearanceSettingsScreen
 import com.whatsfork.app.ui.screens.ArchivedChatsScreen
 import com.whatsfork.app.ui.screens.ChatDetailScreen
+import com.whatsfork.app.data.preferences.ChatThemePreset
 import com.whatsfork.app.ui.screens.ChatInfoScreen
+import com.whatsfork.app.ui.screens.ChatMediaDocsLinksScreen
+import com.whatsfork.app.ui.screens.ChatThemeScreen
+import com.whatsfork.app.ui.screens.ChatsSettingsScreen
+import com.whatsfork.app.ui.screens.DisappearingMessagesScreen
+import com.whatsfork.app.ui.screens.ListsSettingsScreen
+import com.whatsfork.app.ui.screens.ProfileSettingsScreen
+import com.whatsfork.app.util.ContactPhoneFormatter
 import com.whatsfork.app.ui.screens.ChatsRoot
 import com.whatsfork.app.ui.screens.ConnectionDiagnosticsScreen
 import com.whatsfork.app.ui.screens.ContactPickerScreen
@@ -86,6 +94,9 @@ sealed interface AppRoute {
     data object Settings : AppRoute
     data class ChatDetail(val chatJid: String) : AppRoute
     data class ChatInfo(val chatJid: String) : AppRoute
+    data class ChatMediaDocsLinks(val chatJid: String) : AppRoute
+    data class ChatTheme(val chatJid: String?) : AppRoute
+    data class DisappearingMessages(val chatJid: String) : AppRoute
     data class MediaViewer(val path: String?, val label: String) : AppRoute
     data object Search : AppRoute
     data object ContactPicker : AppRoute
@@ -110,6 +121,7 @@ fun WhatsForkApp(
     val connectionState by app.syncRepository.connectionState.collectAsState()
     val contacts by app.syncRepository.contacts.collectAsState()
     val typingByChat by app.syncRepository.typingByChat.collectAsState()
+    val avatarPaths by app.syncRepository.avatarPaths.collectAsState()
 
     var unlockedThisSession by remember { mutableStateOf(false) }
     var pairingCode by remember { mutableStateOf<String?>(null) }
@@ -120,6 +132,7 @@ fun WhatsForkApp(
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             app.syncRepository.startBridge()
+            app.syncRepository.migrateBroadcastStatusesFromRoom()
             app.syncRepository.syncContactsAndEnrichChats()
         }
         app.bridge.events.collect { ev ->
@@ -155,6 +168,11 @@ fun WhatsForkApp(
                 app.syncRepository.downloadMedia(m)
             }
             val file = result.getOrNull()
+            if (file != null && existingFile == null && prefs.shouldExportToGallery(m.chatJid)) {
+                withContext(Dispatchers.IO) {
+                    app.syncRepository.saveMediaToDeviceGallery(file, m.mimeType)
+                }
+            }
             if (file == null) {
                 val rawErr = result.exceptionOrNull()?.message.orEmpty()
                 val friendly = when {
@@ -379,6 +397,9 @@ fun WhatsForkApp(
                                                 onDeleteChats = { jids ->
                                                     scope.launch { app.syncRepository.deleteChats(jids) }
                                                 },
+                                                prefs = prefs,
+                                                avatarPaths = avatarPaths,
+                                                onRequestAvatar = { jid -> app.syncRepository.ensureAvatarLoaded(jid, preview = true) },
                                                 onSyncContacts = { app.syncRepository.syncContactsAndEnrichChats() }
                                             )
                                         }
@@ -393,6 +414,9 @@ fun WhatsForkApp(
                                                     chat = chat,
                                                     messages = msgs,
                                                     showBackPill = false,
+                                                    avatarPath = avatarPaths[selectedJid],
+                                                    onRequestAvatar = { app.syncRepository.ensureAvatarLoaded(selectedJid, preview = true) },
+                                                    wallpaperUri = prefs.effectiveWallpaperForChat(selectedJid),
                                                     typingState = typingByChat[selectedJid],
                                                     onSendMessage = { text, replyTo ->
                                                         scope.launch {
@@ -450,6 +474,8 @@ fun WhatsForkApp(
                                 ChatDetailScreen(
                                     chat = chat,
                                     messages = msgs,
+                                    avatarPath = avatarPaths[route.chatJid],
+                                    onRequestAvatar = { app.syncRepository.ensureAvatarLoaded(route.chatJid, preview = true) },
                                     typingState = typingByChat[route.chatJid],
                                     onSendMessage = { text, replyTo ->
                                         scope.launch {
@@ -492,25 +518,114 @@ fun WhatsForkApp(
                                     onRetryUndecryptable = { _ -> app.bridge.sendCommand("RECONNECT_NETWORK") },
                                     onOpenMedia = handleOpenMedia,
                                     onOpenChatInfo = { backStack.add(AppRoute.ChatInfo(route.chatJid)) },
+                                    onOpenMediaDocsLinks = { backStack.add(AppRoute.ChatMediaDocsLinks(route.chatJid)) },
+                                    wallpaperUri = prefs.effectiveWallpaperForChat(route.chatJid),
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                             }
                             is AppRoute.ChatInfo -> {
                                 val chat by app.syncRepository.observeChat(route.chatJid).collectAsState(initial = null)
                                 var groupInfo by remember(route.chatJid) { mutableStateOf<WaGroupInfo?>(null) }
+                                var storageBytes by remember(route.chatJid) { mutableStateOf(0L) }
                                 LaunchedEffect(route.chatJid) {
+                                    storageBytes = app.syncRepository.calculateChatStorageBytes(route.chatJid)
                                     if (route.chatJid.endsWith("@g.us")) {
                                         groupInfo = app.syncRepository.fetchGroupInfo(route.chatJid)
                                     }
                                 }
                                 ChatInfoScreen(
                                     chat = chat,
+                                    avatarPath = avatarPaths[route.chatJid],
+                                    onRequestAvatar = { app.syncRepository.ensureAvatarLoaded(route.chatJid, preview = false) },
+                                    onOpenAvatarViewer = { path -> backStack.add(AppRoute.MediaViewer(path, chat?.displayName ?: "Profile photo")) },
                                     groupInfo = groupInfo,
+                                    chatStorageBytes = storageBytes,
+                                    disappearingTimer = prefs.effectiveDisappearingTimer(route.chatJid),
+                                    mediaVisibility = prefs.effectiveMediaVisibility(route.chatJid),
+                                    isLocked = route.chatJid in prefs.lockedChatJids,
+                                    isFavourite = route.chatJid in prefs.favouriteChatJids,
+                                    isStatusMuted = route.chatJid in prefs.mutedStatusJids,
                                     onTogglePin = { p -> scope.launch { app.syncRepository.setChatPinned(route.chatJid, p) } },
                                     onToggleMute = { m -> scope.launch { app.syncRepository.setChatMuted(route.chatJid, m) } },
                                     onToggleArchive = { a -> scope.launch { app.syncRepository.setChatArchived(route.chatJid, a) } },
-                                    onSearchInChat = { backStack.add(AppRoute.Search) },
-                                    onOpenAppearance = { backStack.add(AppRoute.SettingsSub(SettingsSubRoute.APPEARANCE)) },
+                                    onSearchInChat = { backStack.add(AppRoute.ChatMediaDocsLinks(route.chatJid)) },
+                                    onOpenMediaDocsLinks = { backStack.add(AppRoute.ChatMediaDocsLinks(route.chatJid)) },
+                                    onOpenChatTheme = { backStack.add(AppRoute.ChatTheme(route.chatJid)) },
+                                    onOpenDisappearing = { backStack.add(AppRoute.DisappearingMessages(route.chatJid)) },
+                                    onSelectMediaVisibility = { opt ->
+                                        scope.launch { app.prefsRepository.setChatMediaVisibility(route.chatJid, opt) }
+                                    },
+                                    onToggleChatLock = { locked ->
+                                        scope.launch { app.prefsRepository.setChatLocked(route.chatJid, locked) }
+                                    },
+                                    onToggleFavourite = { fav ->
+                                        scope.launch { app.prefsRepository.setChatFavourite(route.chatJid, fav) }
+                                    },
+                                    onToggleStatusMute = { muted ->
+                                        scope.launch { app.prefsRepository.setStatusMuted(route.chatJid, muted) }
+                                    },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                            }
+                            is AppRoute.ChatMediaDocsLinks -> {
+                                val chat by app.syncRepository.observeChat(route.chatJid).collectAsState(initial = null)
+                                val msgs by app.syncRepository.observeMessages(route.chatJid).collectAsState(initial = emptyList())
+                                val title = chat?.let {
+                                    ContactPhoneFormatter.formatChatTitle(it.displayName, it.jid, it.phoneNumber)
+                                } ?: "Chat"
+                                ChatMediaDocsLinksScreen(
+                                    chatTitle = title,
+                                    messages = msgs,
+                                    onOpenMedia = handleOpenMedia,
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                            }
+                            is AppRoute.ChatTheme -> {
+                                val jid = route.chatJid
+                                ChatThemeScreen(
+                                    title = if (jid == null) "Default chat theme" else "Chat theme",
+                                    initialTheme = if (jid == null) {
+                                        ChatThemePreset.fromId(prefs.defaultChatThemeId)
+                                    } else {
+                                        prefs.effectiveThemeForChat(jid)
+                                    },
+                                    initialWallpaperUri = if (jid == null) {
+                                        prefs.defaultWallpaperUri
+                                    } else {
+                                        prefs.effectiveWallpaperForChat(jid)
+                                    },
+                                    onApply = { preset, wallUri ->
+                                        scope.launch {
+                                            if (jid == null) {
+                                                app.prefsRepository.setDefaultChatTheme(preset.id, wallUri)
+                                            } else {
+                                                app.prefsRepository.setChatTheme(jid, preset.id, wallUri)
+                                            }
+                                        }
+                                    },
+                                    onResetToDefault = {
+                                        scope.launch {
+                                            if (jid == null) {
+                                                app.prefsRepository.setDefaultChatTheme(ChatThemePreset.DEFAULT.id, null)
+                                            } else {
+                                                app.prefsRepository.setChatTheme(jid, null, null)
+                                            }
+                                        }
+                                    },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                            }
+                            is AppRoute.DisappearingMessages -> {
+                                val chat by app.syncRepository.observeChat(route.chatJid).collectAsState(initial = null)
+                                val title = chat?.let {
+                                    ContactPhoneFormatter.formatChatTitle(it.displayName, it.jid, it.phoneNumber)
+                                } ?: "Contact"
+                                DisappearingMessagesScreen(
+                                    chatTitle = title,
+                                    currentTimer = prefs.effectiveDisappearingTimer(route.chatJid),
+                                    onSelectTimer = { timer ->
+                                        scope.launch { app.prefsRepository.setDisappearingTimer(route.chatJid, timer) }
+                                    },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                             }
@@ -576,9 +691,60 @@ fun WhatsForkApp(
                             )
                             AppRoute.Settings -> SettingsRoot(
                                 connectionState = connectionState,
-                                onOpenSubRoute = { sub -> backStack.add(AppRoute.SettingsSub(sub)) }
+                                onOpenSubRoute = { sub -> backStack.add(AppRoute.SettingsSub(sub)) },
+                                onSyncContacts = { app.syncRepository.syncContactsAndEnrichChats() },
+                                onBack = {
+                                    activeTab = RootTab.CHATS
+                                    if (backStack.size > 1) {
+                                        backStack.removeAt(backStack.lastIndex)
+                                    } else {
+                                        backStack.clear()
+                                        backStack.add(AppRoute.Chats)
+                                    }
+                                }
                             )
                             is AppRoute.SettingsSub -> when (route.sub) {
+                                SettingsSubRoute.PROFILE -> ProfileSettingsScreen(
+                                    prefs = prefs,
+                                    avatarPath = avatarPaths["me"],
+                                    onRequestOwnAvatar = { app.syncRepository.ensureAvatarLoaded("me", preview = false) },
+                                    onChangePhoto = { uri ->
+                                        scope.launch {
+                                            val res = app.syncRepository.setOwnProfilePicture(uri)
+                                            val msg = if (res.isSuccess) "Profile photo updated" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onRemovePhoto = {
+                                        scope.launch {
+                                            val res = app.syncRepository.removeOwnProfilePicture()
+                                            val msg = if (res.isSuccess) "Profile photo removed" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onSaveProfile = { n, a -> scope.launch { app.prefsRepository.setProfile(n, a) } },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                                SettingsSubRoute.CHATS -> ChatsSettingsScreen(
+                                    prefs = prefs,
+                                    onToggleEnterIsSend = { scope.launch { app.prefsRepository.setEnterIsSend(it) } },
+                                    onToggleMediaVisibility = { scope.launch { app.prefsRepository.setMediaVisibilityDefault(it) } },
+                                    onSelectFontSize = { scope.launch { app.prefsRepository.setChatFontSize(it) } },
+                                    onToggleKeepArchived = { scope.launch { app.prefsRepository.setKeepChatsArchived(it) } },
+                                    onOpenDefaultChatTheme = { backStack.add(AppRoute.ChatTheme(null)) },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                                SettingsSubRoute.LISTS -> ListsSettingsScreen(
+                                    prefs = prefs,
+                                    chats = chats,
+                                    onSaveCustomList = { name, jids ->
+                                        scope.launch { app.prefsRepository.upsertCustomList(name, jids) }
+                                    },
+                                    onDeleteCustomList = { name ->
+                                        scope.launch { app.prefsRepository.deleteCustomList(name) }
+                                    },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
                                 SettingsSubRoute.CONNECTION -> ConnectionDiagnosticsScreen(
                                     connectionState = connectionState,
                                     aarVersion = app.bridge.aarProtocolVersion,
@@ -614,8 +780,7 @@ fun WhatsForkApp(
                         }
 
                         val showDock = currentRoute is AppRoute.Chats ||
-                            currentRoute is AppRoute.Status ||
-                            currentRoute is AppRoute.Settings
+                            currentRoute is AppRoute.Status
 
                         if (showDock) {
                             WhatsForkFloatingDock(
@@ -625,17 +790,15 @@ fun WhatsForkApp(
                                     backStack.clear()
                                     backStack.add(
                                         when (tab) {
-                                            RootTab.CHATS -> AppRoute.Chats
                                             RootTab.STATUS -> AppRoute.Status
-                                            RootTab.SETTINGS -> AppRoute.Settings
+                                            else -> AppRoute.Chats
                                         }
                                     )
                                 },
                                 onActionClick = {
                                     when (activeTab) {
-                                        RootTab.CHATS -> backStack.add(AppRoute.ContactPicker)
                                         RootTab.STATUS -> backStack.add(AppRoute.StatusComposer)
-                                        RootTab.SETTINGS -> backStack.add(AppRoute.Search)
+                                        else -> backStack.add(AppRoute.ContactPicker)
                                     }
                                 },
                                 modifier = Modifier.align(Alignment.BottomCenter)

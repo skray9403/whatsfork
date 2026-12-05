@@ -36,13 +36,15 @@ fun WhatsForkTheme(
         themeMode == ThemeMode.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (useDark) {
                 val dyn = dynamicDarkColorScheme(context)
-                // Keep dark mode true M3 tonal charcoal rather than near-AMOLED pure black
+                // Keep crisp separation between top bar (surfaceContainer), main sheet (surfaceContainerLowest),
+                // and cards (surfaceContainerLow / High) without dropping to pure black.
                 dyn.copy(
-                    background = dyn.surfaceContainerLow,
-                    surface = dyn.surfaceContainerLow,
-                    surfaceContainerLowest = dyn.surfaceContainerLow,
-                    surfaceContainerLow = dyn.surfaceContainer,
-                    surfaceContainer = dyn.surfaceContainerHigh
+                    background = dyn.surface,
+                    surface = dyn.surface,
+                    surfaceContainer = dyn.surfaceContainerLow,
+                    surfaceContainerLowest = dyn.surfaceContainer,
+                    surfaceContainerLow = dyn.surfaceContainerHigh,
+                    surfaceContainerHigh = dyn.surfaceContainerHighest
                 )
             } else {
                 dynamicLightColorScheme(context)

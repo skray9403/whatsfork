@@ -9,13 +9,13 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ChatDao {
-    @Query("SELECT * FROM chats WHERE isArchived = 0 ORDER BY isPinned DESC, lastMessageTimestampMs DESC")
+    @Query("SELECT * FROM chats WHERE isArchived = 0 AND jid != 'status@broadcast' ORDER BY isPinned DESC, lastMessageTimestampMs DESC")
     fun observeActiveChats(): Flow<List<ChatEntity>>
 
-    @Query("SELECT * FROM chats WHERE isArchived = 1 ORDER BY lastMessageTimestampMs DESC")
+    @Query("SELECT * FROM chats WHERE isArchived = 1 AND jid != 'status@broadcast' ORDER BY lastMessageTimestampMs DESC")
     fun observeArchivedChats(): Flow<List<ChatEntity>>
 
-    @Query("SELECT COUNT(*) FROM chats WHERE isArchived = 1")
+    @Query("SELECT COUNT(*) FROM chats WHERE isArchived = 1 AND jid != 'status@broadcast'")
     fun observeArchivedCount(): Flow<Int>
 
     @Query("SELECT * FROM chats WHERE jid = :jid LIMIT 1")
@@ -24,7 +24,7 @@ interface ChatDao {
     @Query("SELECT * FROM chats WHERE jid = :jid LIMIT 1")
     suspend fun getChat(jid: String): ChatEntity?
 
-    @Query("SELECT * FROM chats WHERE displayName LIKE '%' || :query || '%' OR lastMessagePreview LIKE '%' || :query || '%' ORDER BY lastMessageTimestampMs DESC")
+    @Query("SELECT * FROM chats WHERE jid != 'status@broadcast' AND (displayName LIKE '%' || :query || '%' OR lastMessagePreview LIKE '%' || :query || '%') ORDER BY lastMessageTimestampMs DESC")
     fun searchChats(query: String): Flow<List<ChatEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -62,6 +62,9 @@ interface ChatDao {
 interface MessageDao {
     @Query("SELECT * FROM messages WHERE chatJid = :chatJid ORDER BY timestampMs DESC")
     fun observeMessagesForChat(chatJid: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE chatJid = :chatJid ORDER BY timestampMs DESC")
+    suspend fun getMessagesForChatOnce(chatJid: String): List<MessageEntity>
 
     @Query("SELECT * FROM messages WHERE clientMsgId = :msgId OR serverMsgId = :msgId LIMIT 1")
     suspend fun getByAnyId(msgId: String): MessageEntity?

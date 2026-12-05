@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -71,6 +72,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -86,11 +88,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import java.io.File
 import com.whatsfork.app.bridge.ConnectionState
 import com.whatsfork.app.bridge.WaContact
 import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.db.MessageEntity
+import com.whatsfork.app.data.preferences.UserPreferences
 import com.whatsfork.app.data.repository.HistorySyncUiState
 import com.whatsfork.app.ui.components.FloatingPillHeader
 import com.whatsfork.app.ui.theme.LocalWhatsForkSemantics
@@ -121,9 +127,13 @@ fun ChatsRoot(
     onMuteChats: (Set<String>, Boolean) -> Unit = { _, _ -> },
     onArchiveChats: (Set<String>) -> Unit = {},
     onDeleteChats: (Set<String>) -> Unit = {},
+    prefs: UserPreferences = UserPreferences(),
+    avatarPaths: Map<String, String> = emptyMap(),
+    onRequestAvatar: (String) -> Unit = {},
     onSyncContacts: suspend () -> Int = { 0 },
     modifier: Modifier = Modifier
 ) {
+    var activeFilter by remember { mutableStateOf("All") }
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var selectedJids by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -286,20 +296,11 @@ fun ChatsRoot(
                         )
                     }
 
-                    IconButton(
-                        onClick = triggerContactSync,
-                        modifier = Modifier.semantics { contentDescription = "Sync device contacts" }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Contacts,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
                     Spacer(Modifier.width(2.dp))
 
                     // Profile / Settings circular avatar with crisp Material You ring
+                    val ownAvatarPath = avatarPaths["me"]
+                    LaunchedEffect(Unit) { onRequestAvatar("me") }
                     Surface(
                         modifier = Modifier
                             .size(36.dp)
@@ -310,12 +311,21 @@ fun ChatsRoot(
                         onClick = onSettingsClick
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Person,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            if (!ownAvatarPath.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = File(ownAvatarPath),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -440,7 +450,44 @@ fun ChatsRoot(
                         }
                     }
 
-                    if (chats.isEmpty()) {
+                    item(key = "list_filter_chips") {
+                        val chipLabels = remember(prefs.customLists) {
+                            buildList {
+                                add("All")
+                                add("Unread")
+                                add("Favourites")
+                                add("Groups")
+                                add("People")
+                                addAll(prefs.customLists.keys.sorted())
+                            }
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(chipLabels, key = { it }) { label ->
+                                FilterChip(
+                                    selected = activeFilter == label,
+                                    onClick = { activeFilter = label },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+
+                    val visibleChats = when (activeFilter) {
+                        "All" -> chats
+                        "Unread" -> chats.filter { it.unreadCount > 0 }
+                        "Favourites" -> chats.filter { it.jid in prefs.favouriteChatJids }
+                        "Groups" -> chats.filter { it.isGroup }
+                        "People" -> chats.filter { !it.isGroup }
+                        else -> {
+                            val jids = prefs.customLists[activeFilter].orEmpty()
+                            chats.filter { it.jid in jids }
+                        }
+                    }
+
+                    if (visibleChats.isEmpty()) {
                         item(key = "empty_chats") {
                             Surface(
                                 modifier = Modifier
@@ -483,10 +530,12 @@ fun ChatsRoot(
                             }
                         }
                     } else {
-                        items(chats, key = { it.jid }) { chat ->
+                        items(visibleChats, key = { it.jid }) { chat ->
                             val isSelected = chat.jid in selectedJids
                             ChatRow(
                                 chat = chat,
+                                avatarPath = avatarPaths[chat.jid],
+                                onRequestAvatar = { onRequestAvatar(chat.jid) },
                                 isSelected = isSelected,
                                 onClick = {
                                     if (inSelectionMode) {
@@ -549,10 +598,13 @@ fun ChatsRoot(
 fun ChatRow(
     chat: ChatEntity,
     onClick: () -> Unit,
+    avatarPath: String? = null,
+    onRequestAvatar: (() -> Unit)? = null,
     isSelected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    LaunchedEffect(chat.jid) { onRequestAvatar?.invoke() }
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val (avatarBg, avatarFg) = googleMessagesAvatarColors(chat.jid, isDark)
     val isUnread = chat.unreadCount > 0
@@ -590,6 +642,12 @@ fun ChatRow(
                         contentDescription = "Selected",
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(24.dp)
+                    )
+                    !avatarPath.isNullOrBlank() -> AsyncImage(
+                        model = File(avatarPath),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
                     chat.isGroup -> Icon(
                         imageVector = Icons.Rounded.Group,
@@ -686,6 +744,333 @@ fun ChatRow(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatRelativeChatTime(timestampMs: Long): String {
+    if (timestampMs <= 0L) return ""
+    val now = Calendar.getInstance()
+    val then = Calendar.getInstance().apply { timeInMillis = timestampMs }
+    val diffDays = ((now.timeInMillis - then.timeInMillis) / (24L * 60L * 60L * 1000L)).toInt()
+    return when {
+        now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
+            now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR) ->
+            SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestampMs)).lowercase(Locale.getDefault())
+        diffDays in 0..6 ->
+            SimpleDateFormat("EEE", Locale.getDefault()).format(Date(timestampMs))
+        else ->
+            SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(timestampMs))
+    }
+}
+
+@Composable
+fun SearchScreen(
+    chats: List<ChatEntity>,
+    matchedMessages: List<MessageEntity> = emptyList(),
+    onQueryChange: (String) -> Unit = {},
+    onChatClick: (String) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var query by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf("All") }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        FloatingPillHeader(
+            title = "Search",
+            leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
+            onLeadingClick = onBack
+        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            shape = RoundedCornerShape(
+                topStart = WhatsForkRadii.SheetTop,
+                topEnd = WhatsForkRadii.SheetTop
+            ),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = {
+                            query = it
+                            onQueryChange(it)
+                        },
+                        placeholder = { Text("Search messages or contacts") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("All", "Unread", "Groups").forEach { chip ->
+                            FilterChip(
+                                selected = selectedFilter == chip,
+                                onClick = { selectedFilter = chip },
+                                label = { Text(chip) }
+                            )
+                        }
+                    }
+                }
+
+                val filteredChats = chats.filter { chat ->
+                    val matchesQuery = query.isBlank() ||
+                        chat.displayName.contains(query, ignoreCase = true) ||
+                        chat.lastMessagePreview.contains(query, ignoreCase = true)
+                    val matchesChip = when (selectedFilter) {
+                        "Unread" -> chat.unreadCount > 0
+                        "Groups" -> chat.isGroup
+                        else -> true
+                    }
+                    matchesQuery && matchesChip
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 40.dp)
+                ) {
+                    if (filteredChats.isNotEmpty()) {
+                        items(filteredChats, key = { "chat_${it.jid}" }) { chat ->
+                            ChatRow(chat = chat, onClick = { onChatClick(chat.jid) })
+                        }
+                    }
+                    if (query.isNotBlank() && matchedMessages.isNotEmpty()) {
+                        item(key = "messages_header") {
+                            Text(
+                                text = "Messages (${matchedMessages.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                        items(matchedMessages, key = { "msg_${it.clientMsgId}" }) { msg ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 3.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                onClick = { onChatClick(msg.chatJid) }
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = msg.senderName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = msg.body,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ContactPickerScreen(
+    chats: List<ChatEntity>,
+    onSelectChat: (String) -> Unit,
+    onBack: () -> Unit,
+    contacts: List<WaContact> = emptyList(),
+    onStartChatByPhone: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    var query by remember { mutableStateOf("") }
+    val cleanQuery = query.trim()
+    val qLower = cleanQuery.lowercase()
+    val digitsOnly = cleanQuery.filter { it.isDigit() }
+
+    val matchingChats = remember(chats, qLower) {
+        if (qLower.isEmpty()) chats.take(25)
+        else chats.filter {
+            it.displayName.lowercase().contains(qLower) ||
+                it.phoneNumber.contains(qLower) ||
+                it.jid.contains(qLower)
+        }
+    }
+    val matchingContacts = remember(contacts, qLower) {
+        if (qLower.isEmpty()) contacts.take(40)
+        else contacts.filter {
+            it.name.lowercase().contains(qLower) ||
+                it.phone.contains(qLower) ||
+                it.jid.contains(qLower)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        FloatingPillHeader(
+            title = "Start chat",
+            leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
+            onLeadingClick = onBack
+        )
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search name, chat, or enter phone number") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = CircleShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            shape = RoundedCornerShape(
+                topStart = WhatsForkRadii.SheetTop,
+                topEnd = WhatsForkRadii.SheetTop
+            ),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 40.dp)
+            ) {
+                if (digitsOnly.length >= 7) {
+                    item(key = "direct_phone_action") {
+                        val formatted = ContactPhoneFormatter.formatPhoneNumber(digitsOnly)
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .clickable { onStartChatByPhone(cleanQuery) },
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(40.dp),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Phone,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Message $formatted",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = "Start a new WhatsApp chat with this number",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (matchingChats.isNotEmpty()) {
+                    item(key = "recent_chats_header") {
+                        Text(
+                            text = "Existing chats",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                        )
+                    }
+                    items(matchingChats, key = { "chat_${it.jid}" }) { chat ->
+                        ChatRow(chat = chat, onClick = { onSelectChat(chat.jid) })
+                    }
+                }
+
+                if (matchingContacts.isNotEmpty()) {
+                    item(key = "contacts_header") {
+                        Text(
+                            text = "Contacts",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                        )
+                    }
+                    items(matchingContacts, key = { "contact_${it.jid}" }) { contact ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectChat(contact.jid) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(44.dp),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = contact.name.take(1).uppercase().ifBlank { "?" },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ContactPhoneFormatter.formatChatTitle(contact.name, contact.jid, contact.phone),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val sub = ContactPhoneFormatter.formatPhoneNumber(contact.phone.ifBlank { contact.jid })
+                                if (sub.isNotBlank()) {
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }

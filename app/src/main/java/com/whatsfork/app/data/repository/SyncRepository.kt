@@ -3,7 +3,10 @@ package com.whatsfork.app.data.repository
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.ContentValues
+import android.os.Environment
 import android.provider.ContactsContract
+import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import com.whatsfork.app.util.ContactPhoneFormatter
 import android.graphics.Bitmap
@@ -38,7 +41,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -68,6 +76,11 @@ class SyncRepository(
     private val _typingByChat = MutableStateFlow<Map<String, String>>(emptyMap())
     val typingByChat: StateFlow<Map<String, String>> = _typingByChat.asStateFlow()
 
+    private val _avatarPaths = MutableStateFlow<Map<String, String>>(emptyMap())
+    val avatarPaths: StateFlow<Map<String, String>> = _avatarPaths.asStateFlow()
+    private val avatarFetchSemaphore = Semaphore(4)
+    private val attemptedAvatars = ConcurrentHashMap.newKeySet<String>()
+
     val connectionState: StateFlow<ConnectionState> = bridge.connectionState
     val activeChats: Flow<List<ChatEntity>> = db.chatDao().observeActiveChats()
     val archivedChats: Flow<List<ChatEntity>> = db.chatDao().observeArchivedChats()
@@ -75,6 +88,7 @@ class SyncRepository(
     val statuses: Flow<List<StatusEntity>> = db.statusDao().observeStatuses()
 
     init {
+        hydrateCachedAvatar("me")
         scope.launch {
             bridge.events.collect { event ->
                 handleEvent(event)
@@ -621,6 +635,67 @@ class SyncRepository(
         }
     }
 
+    /**
+     * One-shot migration for installs upgraded from earlier builds where `status@broadcast`
+     * was stored in the `chats`/`messages` tables: moves all status messages into `statuses`
+     * and removes `status@broadcast` from the Chats list.
+     */
+    suspend fun migrateBroadcastStatusesFromRoom(): Int = withContext(Dispatchers.IO) {
+        val statusMsgs = db.messageDao().getMessagesForChatOnce("status@broadcast")
+        if (statusMsgs.isNotEmpty()) {
+            val entities = statusMsgs.map { m ->
+                StatusEntity(
+                    id = m.serverMsgId ?: m.clientMsgId,
+                    authorJid = m.senderJid,
+                    authorName = m.senderName.ifBlank {
+                        ContactPhoneFormatter.formatPhoneNumber(m.senderJid, isLid = m.senderJid.endsWith("@lid"))
+                    },
+                    previewText = m.body.ifBlank { m.mediaLabel ?: "[Status]" },
+                    timestampMs = m.timestampMs,
+                    isMine = m.fromMe
+                )
+            }
+            db.statusDao().upsertStatuses(entities)
+        }
+        db.chatDao().deleteChats(listOf("status@broadcast"))
+        db.chatDao().deleteMessagesForChats(listOf("status@broadcast"))
+        statusMsgs.size
+    }
+
+    suspend fun calculateChatStorageBytes(chatJid: String): Long = withContext(Dispatchers.IO) {
+        val msgs = db.messageDao().getMessagesForChatOnce(chatJid)
+        msgs.sumOf { m ->
+            val f = m.mediaPath?.let { File(it) }
+            if (f != null && f.exists()) f.length() else 0L
+        }
+    }
+
+    fun saveMediaToDeviceGallery(file: File, mimeType: String?) {
+        val mime = mimeType ?: return
+        if (!mime.startsWith("image/") && !mime.startsWith("video/")) return
+        runCatching {
+            val isVideo = mime.startsWith("video/")
+            val collection = if (isVideo) {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    if (isVideo) "${Environment.DIRECTORY_MOVIES}/WhatsFork"
+                    else "${Environment.DIRECTORY_PICTURES}/WhatsFork"
+                )
+            }
+            val uri = context.contentResolver.insert(collection, values) ?: return
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                file.inputStream().use { input -> input.copyTo(out) }
+            }
+        }
+    }
+
     suspend fun deleteChats(chatJids: Collection<String>) {
         val list = chatJids.toList()
         if (list.isEmpty()) return
@@ -804,16 +879,139 @@ class SyncRepository(
     fun decryptedMediaCacheDir(): File =
         File(context.cacheDir, "decrypted_media").apply { mkdirs() }
 
-    fun calculateCacheBytes(): Long =
-        decryptedMediaCacheDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    fun avatarCacheDir(): File =
+        File(context.cacheDir, "avatars").apply { mkdirs() }
+
+    private fun avatarKey(jid: String): String =
+        Base64.encodeToString(
+            jid.toByteArray(Charsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+
+    private fun findCachedAvatarFile(jid: String): File? {
+        val prefix = "${avatarKey(jid)}_"
+        return avatarCacheDir()
+            .listFiles { f -> f.isFile && f.name.startsWith(prefix) && f.name.endsWith(".jpg") && f.length() > 0L }
+            ?.maxByOrNull { it.lastModified() }
+    }
+
+    private fun hydrateCachedAvatar(jid: String): Boolean {
+        val existing = findCachedAvatarFile(jid) ?: return false
+        val current = _avatarPaths.value
+        if (current[jid] != existing.absolutePath) {
+            _avatarPaths.value = current + (jid to existing.absolutePath)
+        }
+        return true
+    }
+
+    fun ensureAvatarLoaded(jid: String, preview: Boolean = true, forceRefresh: Boolean = false) {
+        if (jid.isBlank() || jid == "status@broadcast") return
+        val hadCache = hydrateCachedAvatar(jid)
+        val attemptKey = if (preview) "$jid:p" else "$jid:f"
+        if (!forceRefresh && hadCache && preview) return
+        if (!forceRefresh && !attemptedAvatars.add(attemptKey)) return
+
+        scope.launch {
+            avatarFetchSemaphore.withPermit {
+                if (connectionState.value != ConnectionState.CONNECTED && !forceRefresh) {
+                    attemptedAvatars.remove(attemptKey)
+                    return@withPermit
+                }
+                val raw = bridge.sendCommand(
+                    "GET_PROFILE_PICTURE",
+                    mapOf("chatJid" to jid, "preview" to preview)
+                ).getOrNull() ?: return@withPermit
+                val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return@withPermit
+                if (!obj.optBoolean("found", false)) return@withPermit
+                val url = obj.optString("url", "")
+                if (url.isBlank()) return@withPermit
+
+                runCatching {
+                    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 10_000
+                        readTimeout = 15_000
+                        instanceFollowRedirects = true
+                    }
+                    val bytes = conn.inputStream.use { it.readBytes() }
+                    conn.disconnect()
+                    if (bytes.isEmpty()) return@runCatching
+                    val keyPrefix = "${avatarKey(jid)}_"
+                    avatarCacheDir().listFiles { f -> f.name.startsWith(keyPrefix) }?.forEach { it.delete() }
+                    val out = File(avatarCacheDir(), "${keyPrefix}${System.currentTimeMillis()}.jpg")
+                    out.writeBytes(bytes)
+                    _avatarPaths.value = _avatarPaths.value + (jid to out.absolutePath)
+                }
+            }
+        }
+    }
+
+    suspend fun setOwnProfilePicture(uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val rawBitmap = context.contentResolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(input)
+            } ?: error("Could not read selected image")
+            val squareSize = minOf(rawBitmap.width, rawBitmap.height)
+            val xOff = (rawBitmap.width - squareSize) / 2
+            val yOff = (rawBitmap.height - squareSize) / 2
+            val cropped = Bitmap.createBitmap(rawBitmap, xOff, yOff, squareSize, squareSize)
+            val scaled = Bitmap.createScaledBitmap(cropped, 640, 640, true)
+            val baos = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+            val jpegBytes = baos.toByteArray()
+            if (scaled !== cropped) scaled.recycle()
+            if (cropped !== rawBitmap) cropped.recycle()
+            rawBitmap.recycle()
+
+            val uploadFile = File(avatarCacheDir(), "upload_me_${System.currentTimeMillis()}.jpg")
+            uploadFile.writeBytes(jpegBytes)
+            try {
+                bridge.sendCommand(
+                    "SET_PROFILE_PICTURE",
+                    mapOf("filePath" to uploadFile.absolutePath)
+                ).getOrThrow()
+            } finally {
+                uploadFile.delete()
+            }
+
+            val keyPrefix = "${avatarKey("me")}_"
+            avatarCacheDir().listFiles { f -> f.name.startsWith(keyPrefix) }?.forEach { it.delete() }
+            val cached = File(avatarCacheDir(), "${keyPrefix}${System.currentTimeMillis()}.jpg")
+            cached.writeBytes(jpegBytes)
+            _avatarPaths.value = _avatarPaths.value + ("me" to cached.absolutePath)
+            Unit
+        }
+    }
+
+    suspend fun removeOwnProfilePicture(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            bridge.sendCommand("REMOVE_PROFILE_PICTURE").getOrThrow()
+            val keyPrefix = "${avatarKey("me")}_"
+            avatarCacheDir().listFiles { f -> f.name.startsWith(keyPrefix) }?.forEach { it.delete() }
+            _avatarPaths.value = _avatarPaths.value - "me"
+            Unit
+        }
+    }
+
+    fun calculateCacheBytes(): Long {
+        val mediaBytes = decryptedMediaCacheDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val avatarBytes = avatarCacheDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        return mediaBytes + avatarBytes
+    }
 
     fun clearMediaCache() {
         decryptedMediaCacheDir().deleteRecursively()
+        avatarCacheDir().deleteRecursively()
+        attemptedAvatars.clear()
+        _avatarPaths.value = emptyMap()
     }
 
     private suspend fun handleEvent(event: WaEvent) {
         when (event) {
-            is WaEvent.Connected -> flushPendingOutbox()
+            is WaEvent.Connected -> {
+                attemptedAvatars.clear()
+                flushPendingOutbox()
+                ensureAvatarLoaded("me", preview = false, forceRefresh = true)
+            }
             is WaEvent.LinkSuccess -> prefs.setLinked(linked = true, showLoggedOutBanner = false)
             is WaEvent.LoggedOut14d -> handleLoggedOutPreservingArchive()
             is WaEvent.ContactsSync -> {
@@ -843,8 +1041,25 @@ class SyncRepository(
                 } else {
                     incomingIds.chunked(500).flatMap { db.messageRemovalDao().findRemovedIds(it) }.toSet()
                 }
+                val broadcastStatuses = event.messages
+                    .filter { it.chatJid == "status@broadcast" && it.msgId !in removedSet }
+                    .map { m ->
+                        StatusEntity(
+                            id = m.msgId,
+                            authorJid = m.senderJid,
+                            authorName = m.senderName.ifBlank {
+                                ContactPhoneFormatter.formatPhoneNumber(m.senderJid, isLid = m.senderJid.endsWith("@lid"))
+                            },
+                            previewText = m.text.ifBlank { formatMediaLabel(m.mediaType, m.fileName) ?: "[Status]" },
+                            timestampMs = m.tsMs,
+                            isMine = m.fromMe
+                        )
+                    }
+                if (broadcastStatuses.isNotEmpty()) {
+                    db.statusDao().upsertStatuses(broadcastStatuses)
+                }
                 val msgEntities = event.messages
-                    .filterNot { it.msgId in removedSet }
+                    .filterNot { it.msgId in removedSet || it.chatJid == "status@broadcast" }
                     .map { m ->
                         MessageEntity(
                             clientMsgId = m.msgId,
