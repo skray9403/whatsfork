@@ -1243,7 +1243,7 @@ fun ChatInfoScreen(
         }
 
         if (groupInfo != null) {
-            if (groupInfo.topic.isNotBlank()) {
+            if (groupInfo.description.isNotBlank()) {
                 item(key = "group_topic") {
                     Spacer(Modifier.height(14.dp))
                     Surface(
@@ -1261,7 +1261,7 @@ fun ChatInfoScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = groupInfo.topic,
+                                text = groupInfo.description,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )

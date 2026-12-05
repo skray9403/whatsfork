@@ -841,8 +841,8 @@ fun ContactPickerScreen(
                             chat = ChatEntity(
                                 jid = contact.jid,
                                 displayName = contact.name,
-                                phoneNumber = contact.phoneNumber,
-                                lastMessagePreview = contact.phoneNumber,
+                                phoneNumber = contact.phone,
+                                lastMessagePreview = contact.phone,
                                 lastMessageTimestampMs = 0L
                             ),
                             onClick = { onSelectChat(contact.jid) }
