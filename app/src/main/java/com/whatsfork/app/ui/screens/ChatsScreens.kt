@@ -647,7 +647,7 @@ fun ContactPickerScreen(
                     )
                 }
                 items(chats, key = { it.jid }) { chat ->
-                    ChatRow(chat = chat, onClick = { onChatClick(chat.jid) })
+                    ChatRow(chat = chat, onClick = { onSelectChat(chat.jid) })
                 }
             }
         }
