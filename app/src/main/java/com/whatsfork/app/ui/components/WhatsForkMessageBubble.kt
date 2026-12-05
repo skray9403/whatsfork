@@ -287,7 +287,6 @@ fun WhatsForkMessageBubble(
                                     )
                                     val subLabel = when {
                                         message.mediaDecryptProgress != null -> "Decrypting…"
-                                        isVoice && message.mediaDurationSecs != null -> formatDuration(message.mediaDurationSecs)
                                         message.mediaPath == null -> "Tap to download"
                                         isVoice -> if (isPlayingVoice) "Playing…" else "Tap to play"
                                         else -> "Tap to open"
