@@ -97,7 +97,7 @@ with zipfile.ZipFile(path, 'r') as zf:
     names = set(zf.namelist())
     if 'AndroidManifest.xml' not in names:
         sys.exit(2)
-    has_sig = any(n.startswith('META-INF/') and (n.endswith('.RSA') or n.endswith('.DSA') or n.endswith('.EC') or n == 'META-INF/MANIFEST.MF') for n in names)
+    has_sig = any(n.startswith('META-INF/') and (n.endswith('.RSA') or n.endswith('.DSA') or n.endswith('.EC') or n == 'META-INF/MANIFEST.MF') for n in names) or (b'APK Sig Block 42' in open(path, 'rb').read())
     if not has_sig:
         sys.exit(3)
 PYEOF
