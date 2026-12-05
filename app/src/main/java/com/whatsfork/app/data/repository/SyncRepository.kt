@@ -562,9 +562,7 @@ class SyncRepository(
         if (question.isBlank() || cleanOpts.size < 2) return@withContext
         val clientId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
-        val formatted = "📊 ${question.trim()}
-" + cleanOpts.joinToString("
-") { "• $it" }
+        val formatted = "📊 ${question.trim()}\n" + cleanOpts.joinToString("\n") { "• $it" }
         val pending = MessageEntity(
             clientMsgId = clientId,
             chatJid = chatJid,
