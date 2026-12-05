@@ -51,32 +51,21 @@ val WhatsForkDarkColorScheme = darkColorScheme(
     onTertiary = Color(0xFF003737),
     tertiaryContainer = Color(0xFF1E4E4E),
     onTertiaryContainer = Color(0xFFBCEBEB),
-    surface = Color(0xFF121411),
-    background = Color(0xFF121411),
-    onSurface = Color(0xFFE3E3DC),
+    surface = Color(0xFF171A16),
+    background = Color(0xFF171A16),
+    onSurface = Color(0xFFE4E5DF),
     onSurfaceVariant = Color(0xFFC4C8BC),
-    surfaceContainerLowest = Color(0xFF0D0F0C),
-    surfaceContainerLow = Color(0xFF1A1C18),
-    surfaceContainer = Color(0xFF1E201C),
-    surfaceContainerHigh = Color(0xFF282B26),
-    surfaceContainerHighest = Color(0xFF333630),
+    surfaceContainerLowest = Color(0xFF1D201C),
+    surfaceContainerLow = Color(0xFF212420),
+    surfaceContainer = Color(0xFF262A25),
+    surfaceContainerHigh = Color(0xFF30342F),
+    surfaceContainerHighest = Color(0xFF3B3F3A),
     outline = Color(0xFF8E9286),
     outlineVariant = Color(0xFF44483E),
     error = Color(0xFFF2B8B5),
     onError = Color(0xFF601410),
     errorContainer = Color(0xFF8C1D18),
     onErrorContainer = Color(0xFFF9DEDC)
-)
-
-val WhatsForkAmoledColorScheme = WhatsForkDarkColorScheme.copy(
-    surface = Color(0xFF000000),
-    background = Color(0xFF000000),
-    surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF0D0F0C),
-    surfaceContainer = Color(0xFF141612),
-    surfaceContainerHigh = Color(0xFF1D201B),
-    surfaceContainerHighest = Color(0xFF272A24),
-    errorContainer = Color(0xFF601410)
 )
 
 @Immutable

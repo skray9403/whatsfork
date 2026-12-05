@@ -86,7 +86,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.runtime.rememberCoroutineScope
+import com.whatsfork.app.util.ContactPhoneFormatter
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -234,17 +245,12 @@ fun ChatDetailScreen(
         }
     }
 
-    val blurModifier = if (selectedContextMsg != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(18.dp)
-    } else {
-        Modifier
-    }
+
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(blurModifier)
                 .background(MaterialTheme.colorScheme.surfaceContainer)
                 .imePadding()
         ) {
@@ -256,7 +262,7 @@ fun ChatDetailScreen(
 
             // 1:1 2026 Google Messages Top App Bar on `surfaceContainer`
             FloatingPillHeader(
-                title = chat?.displayName ?: "Chat",
+                title = chat?.let { ContactPhoneFormatter.formatChatTitle(it.displayName, it.jid, it.phoneNumber) } ?: "Chat",
                 subtitle = headerSubtitle,
                 avatarKey = chat?.jid ?: "chat",
                 isGroupAvatar = chat?.isGroup == true,
@@ -359,9 +365,11 @@ fun ChatDetailScreen(
                             }
                         }
                     } else {
-                        val reversed = remember(messages) { messages.asReversed() }
-                        val latestOutgoingIdx = remember(reversed) {
-                            reversed.indexOfFirst { it.fromMe && !it.isUnsupportedCall }
+                        // observeMessagesForChat() already emits messages newest-first (ORDER BY timestampMs DESC),
+                        // matching LazyColumn(reverseLayout = true) where index 0 is anchored at the bottom.
+                        val newestFirst = remember(messages) { messages.sortedByDescending { it.timestampMs } }
+                        val latestOutgoingIdx = remember(newestFirst) {
+                            newestFirst.indexOfFirst { it.fromMe && !it.isUnsupportedCall }
                         }
                         LazyColumn(
                             modifier = Modifier
@@ -370,9 +378,9 @@ fun ChatDetailScreen(
                             reverseLayout = true,
                             contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp)
                         ) {
-                            itemsIndexed(reversed, key = { _, m -> m.clientMsgId }) { index, msg ->
-                                val newer = reversed.getOrNull(index - 1)
-                                val older = reversed.getOrNull(index + 1)
+                            itemsIndexed(newestFirst, key = { _, m -> m.clientMsgId }) { index, msg ->
+                                val newer = newestFirst.getOrNull(index - 1)
+                                val older = newestFirst.getOrNull(index + 1)
                                 val clusteredBottom = newer != null &&
                                     newer.fromMe == msg.fromMe &&
                                     !newer.isUnsupportedCall &&
@@ -426,34 +434,111 @@ fun ChatDetailScreen(
                                         }
                                     }
 
-                                    WhatsForkMessageBubble(
-                                        message = msg,
-                                        isClusteredTop = clusteredTop && !showDateHeader,
-                                        isClusteredBottom = clusteredBottom,
-                                        isPlayingVoice = playingMsgId == msg.clientMsgId,
-                                        quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
-                                        showSenderName = chat?.isGroup == true,
-                                        isLatestOutgoing = isInLatestOutgoingCluster,
-                                        onBubbleTapOrLongPress = { selectedContextMsg = msg },
-                                        onFailedTap = { failedSheetMsg = msg },
-                                        onUndecryptableTap = { onRetryUndecryptable(msg) },
-                                        onMediaTap = {
-                                            val isVoice = msg.mediaType == "voice" || msg.mediaType == "audio"
-                                            if (isVoice && msg.mediaPath != null) {
-                                                if (playingMsgId == msg.clientMsgId) {
-                                                    voicePlayer.stop()
-                                                    playingMsgId = null
-                                                } else {
-                                                    playingMsgId = msg.clientMsgId
-                                                    voicePlayer.toggle(msg.mediaPath) {
-                                                        playingMsgId = null
+                                    val swipeScope = rememberCoroutineScope()
+                                    val swipeHaptic = LocalHapticFeedback.current
+                                    val density = LocalDensity.current
+                                    val maxDragPx = with(density) { 72.dp.toPx() }
+                                    val triggerPx = with(density) { 52.dp.toPx() }
+                                    val swipeOffset = remember(msg.clientMsgId) { Animatable(0f) }
+                                    var triggeredHaptic by remember(msg.clientMsgId) { mutableStateOf(false) }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .pointerInput(msg.clientMsgId) {
+                                                detectHorizontalDragGestures(
+                                                    onDragEnd = {
+                                                        val shouldReply = swipeOffset.value >= triggerPx
+                                                        triggeredHaptic = false
+                                                        swipeScope.launch {
+                                                            swipeOffset.animateTo(0f)
+                                                        }
+                                                        if (shouldReply && !msg.isDeleted) {
+                                                            editingMsg = null
+                                                            replyingToMsg = msg
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        triggeredHaptic = false
+                                                        swipeScope.launch {
+                                                            swipeOffset.animateTo(0f)
+                                                        }
+                                                    },
+                                                    onHorizontalDrag = { _, dragAmount ->
+                                                        if (!msg.isDeleted) {
+                                                            val next = (swipeOffset.value + dragAmount).coerceIn(0f, maxDragPx)
+                                                            if (next >= triggerPx && !triggeredHaptic) {
+                                                                triggeredHaptic = true
+                                                                swipeHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                            swipeScope.launch {
+                                                                swipeOffset.snapTo(next)
+                                                            }
+                                                        }
                                                     }
+                                                )
+                                            }
+                                    ) {
+                                        val progress = (swipeOffset.value / triggerPx).coerceIn(0f, 1f)
+                                        if (progress > 0.05f) {
+                                            Surface(
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterStart)
+                                                    .padding(start = 14.dp)
+                                                    .size(34.dp)
+                                                    .graphicsLayer {
+                                                        alpha = progress
+                                                        scaleX = 0.65f + 0.35f * progress
+                                                        scaleY = 0.65f + 0.35f * progress
+                                                    },
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.secondaryContainer
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.Reply,
+                                                        contentDescription = "Swipe to reply",
+                                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
                                                 }
-                                            } else {
-                                                onOpenMedia(msg)
                                             }
                                         }
-                                    )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .graphicsLayer { translationX = swipeOffset.value }
+                                        ) {
+                                            WhatsForkMessageBubble(
+                                                message = msg,
+                                                isClusteredTop = clusteredTop && !showDateHeader,
+                                                isClusteredBottom = clusteredBottom,
+                                                isPlayingVoice = playingMsgId == msg.clientMsgId,
+                                                quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
+                                                showSenderName = chat?.isGroup == true,
+                                                isLatestOutgoing = isInLatestOutgoingCluster,
+                                                onBubbleTapOrLongPress = { selectedContextMsg = msg },
+                                                onFailedTap = { failedSheetMsg = msg },
+                                                onUndecryptableTap = { onRetryUndecryptable(msg) },
+                                                onMediaTap = {
+                                                    val isVoice = msg.mediaType == "voice" || msg.mediaType == "audio"
+                                                    if (isVoice && msg.mediaPath != null) {
+                                                        if (playingMsgId == msg.clientMsgId) {
+                                                            voicePlayer.stop()
+                                                            playingMsgId = null
+                                                        } else {
+                                                            playingMsgId = msg.clientMsgId
+                                                            voicePlayer.toggle(msg.mediaPath) {
+                                                                playingMsgId = null
+                                                            }
+                                                        }
+                                                    } else {
+                                                        onOpenMedia(msg)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -753,54 +838,119 @@ fun ChatDetailScreen(
     }
 
     if (showAttachSheet) {
-        ModalBottomSheet(onDismissRequest = { showAttachSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showAttachSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                Text("Share attachment", style = MaterialTheme.typography.titleMedium)
-                TextButton(
-                    onClick = {
-                        showAttachSheet = false
-                        visualMediaPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        )
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
+                Text(
+                    text = "Attach",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null)
-                    Spacer(Modifier.width(10.dp))
-                    Text("Photo or Video")
-                }
-                TextButton(
-                    onClick = {
-                        showAttachSheet = false
-                        documentPicker.launch(arrayOf("*/*"))
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Rounded.Description, contentDescription = null)
-                    Spacer(Modifier.width(10.dp))
-                    Text("Document or File")
-                }
-                TextButton(
-                    onClick = {
-                        showAttachSheet = false
-                        showPollDialog = true
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                ) {
-                    Icon(Icons.Rounded.Poll, contentDescription = null)
-                    Spacer(Modifier.width(10.dp))
-                    Text("Poll")
+                    @Composable
+                    fun AttachTile(
+                        title: String,
+                        subtitle: String,
+                        icon: androidx.compose.ui.graphics.vector.ImageVector,
+                        containerColor: Color,
+                        contentColor: Color,
+                        onClick: () -> Unit
+                    ) {
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onClick
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp, horizontal = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(56.dp),
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = containerColor
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = title,
+                                            tint = contentColor,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    AttachTile(
+                        title = "Gallery",
+                        subtitle = "Photos & videos",
+                        icon = Icons.Rounded.PhotoLibrary,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = {
+                            showAttachSheet = false
+                            visualMediaPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        }
+                    )
+                    AttachTile(
+                        title = "Document",
+                        subtitle = "PDF & files",
+                        icon = Icons.Rounded.Description,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        onClick = {
+                            showAttachSheet = false
+                            documentPicker.launch(arrayOf("*/*"))
+                        }
+                    )
+                    AttachTile(
+                        title = "Poll",
+                        subtitle = "Ask group",
+                        icon = Icons.Rounded.Poll,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        onClick = {
+                            showAttachSheet = false
+                            showPollDialog = true
+                        }
+                    )
                 }
             }
         }

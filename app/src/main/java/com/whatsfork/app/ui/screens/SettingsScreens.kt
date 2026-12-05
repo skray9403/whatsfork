@@ -404,7 +404,7 @@ fun AppearanceSettingsScreen(
                     onClick = { onSelectTheme(mode) }
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(mode.name, style = MaterialTheme.typography.bodyLarge)
+                Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyLarge)
             }
         }
         Row(

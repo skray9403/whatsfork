@@ -1,6 +1,11 @@
 package com.whatsfork.app.data.repository
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.provider.ContactsContract
+import androidx.core.content.ContextCompat
+import com.whatsfork.app.util.ContactPhoneFormatter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -616,11 +621,127 @@ class SyncRepository(
         }
     }
 
+    suspend fun deleteChats(chatJids: Collection<String>) {
+        val list = chatJids.toList()
+        if (list.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            db.chatDao().deleteMessagesForChats(list)
+            db.chatDao().deleteChats(list)
+        }
+    }
+
+    /**
+     * Syncs Android device address book contacts (when READ_CONTACTS is granted) and
+     * WhatsApp synced contacts into Room so chats display real names instead of raw phone numbers.
+     * Returns the number of chats updated.
+     */
+    suspend fun syncContactsAndEnrichChats(): Int = withContext(Dispatchers.IO) {
+        val nameByPhoneKey = mutableMapOf<String, String>()
+        val nameByJid = mutableMapOf<String, String>()
+        val mergedContacts = mutableListOf<WaContact>()
+        val seenJids = mutableSetOf<String>()
+
+        // 1. Read Android device address book if READ_CONTACTS is granted
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            runCatching {
+                val projection = arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                )
+                context.contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+                )?.use { cursor ->
+                    val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    while (cursor.moveToNext()) {
+                        val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim() else null
+                        val num = if (numIdx >= 0) cursor.getString(numIdx)?.trim() else null
+                        if (!name.isNullOrBlank() && !num.isNullOrBlank()) {
+                            ContactPhoneFormatter.phoneLookupKeys(num).forEach { key ->
+                                nameByPhoneKey.putIfAbsent(key, name)
+                            }
+                            val digits = ContactPhoneFormatter.extractDigits(num)
+                            if (digits.length >= 10) {
+                                val normalized = if (digits.length == 10 && digits[0] in '6'..'9') "91$digits" else digits
+                                val jid = "$normalized@s.whatsapp.net"
+                                if (seenJids.add(jid)) {
+                                    mergedContacts.add(
+                                        WaContact(
+                                            jid = jid,
+                                            name = name,
+                                            phone = ContactPhoneFormatter.formatPhoneNumber(normalized)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Also include WhatsApp-synced contacts
+        _contacts.value.forEach { c ->
+            if (c.name.isNotBlank() && !ContactPhoneFormatter.isUnformattedNumericName(c.name)) {
+                nameByJid.putIfAbsent(c.jid, c.name)
+                ContactPhoneFormatter.phoneLookupKeys(c.phone.ifBlank { c.jid }).forEach { key ->
+                    nameByPhoneKey.putIfAbsent(key, c.name)
+                }
+            }
+            if (seenJids.add(c.jid)) {
+                mergedContacts.add(c)
+            }
+        }
+        if (mergedContacts.isNotEmpty()) {
+            _contacts.value = mergedContacts.sortedBy { it.name.lowercase() }
+        }
+
+        // 3. Apply resolved names to existing Room chats whose displayName is still numeric/raw
+        val chats = db.chatDao().getAllChatsOnce()
+        var updated = 0
+        for (chat in chats) {
+            if (chat.isGroup) continue
+            val resolved = nameByJid[chat.jid]
+                ?: ContactPhoneFormatter.phoneLookupKeys(chat.phoneNumber.ifBlank { chat.jid })
+                    .firstNotNullOfOrNull { nameByPhoneKey[it] }
+            if (!resolved.isNullOrBlank() && resolved != chat.displayName) {
+                if (ContactPhoneFormatter.isUnformattedNumericName(chat.displayName) || hasPerm) {
+                    db.chatDao().updateDisplayName(chat.jid, resolved)
+                    updated++
+                }
+            }
+        }
+        updated
+    }
+
     suspend fun downloadMedia(msg: MessageEntity): Result<File> = withContext(Dispatchers.IO) {
         val rawProto = msg.rawProtoBase64
             ?: return@withContext Result.failure(IllegalStateException("Message has no downloadable media payload"))
-        val safeName = (msg.fileName ?: "${msg.clientMsgId}.bin").replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val defaultExt = when {
+            msg.mimeType?.contains("pdf", ignoreCase = true) == true -> "pdf"
+            msg.mimeType?.startsWith("image/png", ignoreCase = true) == true -> "png"
+            msg.mimeType?.startsWith("image/webp", ignoreCase = true) == true -> "webp"
+            msg.mediaType == "image" -> "jpg"
+            msg.mediaType == "sticker" -> "webp"
+            msg.mediaType == "video" -> "mp4"
+            msg.mediaType == "voice" || msg.mediaType == "audio" -> "ogg"
+            else -> "bin"
+        }
+        val baseName = msg.fileName?.takeIf { it.isNotBlank() } ?: "${msg.clientMsgId}.$defaultExt"
+        val safeName = baseName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val dest = File(decryptedMediaCacheDir(), "${msg.clientMsgId}_$safeName")
+        if (dest.exists() && dest.length() > 0L) {
+            db.messageDao().setMediaPath(msg.clientMsgId, dest.absolutePath)
+            return@withContext Result.success(dest)
+        }
         db.messageDao().updateMediaProgress(msg.clientMsgId, 0.35f)
         val res = bridge.sendCommand(
             type = "DOWNLOAD_MEDIA",
@@ -629,10 +750,11 @@ class SyncRepository(
                 "destCachePath" to dest.absolutePath
             )
         )
-        if (res.isSuccess && dest.exists()) {
+        if (res.isSuccess && dest.exists() && dest.length() > 0L) {
             db.messageDao().setMediaPath(msg.clientMsgId, dest.absolutePath)
             Result.success(dest)
         } else {
+            if (dest.exists() && dest.length() == 0L) dest.delete()
             db.messageDao().updateMediaProgress(msg.clientMsgId, null)
             Result.failure(res.exceptionOrNull() ?: IllegalStateException("Media download failed"))
         }
@@ -696,9 +818,12 @@ class SyncRepository(
             is WaEvent.LoggedOut14d -> handleLoggedOutPreservingArchive()
             is WaEvent.ContactsSync -> {
                 _contacts.value = event.contacts.sortedBy { it.name.lowercase() }
+                syncContactsAndEnrichChats()
             }
             is WaEvent.HistorySyncData -> {
-                val chatEntities = event.chats.map { c ->
+                val chatEntities = event.chats
+                    .filterNot { it.jid == "status@broadcast" }
+                    .map { c ->
                     ChatEntity(
                         jid = c.jid,
                         displayName = c.displayName.ifBlank { c.phone.ifBlank { c.jid } },

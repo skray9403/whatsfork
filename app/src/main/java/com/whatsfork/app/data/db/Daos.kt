@@ -42,6 +42,18 @@ interface ChatDao {
     @Query("UPDATE chats SET unreadCount = 0 WHERE jid = :jid")
     suspend fun clearUnread(jid: String)
 
+    @Query("SELECT * FROM chats")
+    suspend fun getAllChatsOnce(): List<ChatEntity>
+
+    @Query("UPDATE chats SET displayName = :displayName WHERE jid = :jid")
+    suspend fun updateDisplayName(jid: String, displayName: String)
+
+    @Query("DELETE FROM chats WHERE jid IN (:jids)")
+    suspend fun deleteChats(jids: List<String>)
+
+    @Query("DELETE FROM messages WHERE chatJid IN (:jids)")
+    suspend fun deleteMessagesForChats(jids: List<String>)
+
     @Query("DELETE FROM chats")
     suspend fun deleteAllChats()
 }

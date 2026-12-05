@@ -28,14 +28,25 @@ fun WhatsForkTheme(
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
         ThemeMode.LIGHT -> false
-        ThemeMode.DARK, ThemeMode.AMOLED -> true
+        ThemeMode.DARK -> true
         ThemeMode.DYNAMIC -> systemDark
     }
 
     val colorScheme = when {
-        themeMode == ThemeMode.AMOLED -> WhatsForkAmoledColorScheme
         themeMode == ThemeMode.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (useDark) {
+                val dyn = dynamicDarkColorScheme(context)
+                // Keep dark mode true M3 tonal charcoal rather than near-AMOLED pure black
+                dyn.copy(
+                    background = dyn.surfaceContainerLow,
+                    surface = dyn.surfaceContainerLow,
+                    surfaceContainerLowest = dyn.surfaceContainerLow,
+                    surfaceContainerLow = dyn.surfaceContainer,
+                    surfaceContainer = dyn.surfaceContainerHigh
+                )
+            } else {
+                dynamicLightColorScheme(context)
+            }
         }
         useDark -> WhatsForkDarkColorScheme
         else -> WhatsForkLightColorScheme

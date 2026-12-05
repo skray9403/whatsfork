@@ -13,8 +13,7 @@ private val Context.dataStore by preferencesDataStore(name = "whatsfork_prefs")
 enum class ThemeMode {
     DYNAMIC,
     LIGHT,
-    DARK,
-    AMOLED
+    DARK
 }
 
 enum class LockScreenContentMode {
@@ -53,9 +52,11 @@ class UserPrefsRepository(private val context: Context) {
             lockScreenContentMode = runCatching {
                 LockScreenContentMode.valueOf(prefs[Keys.LOCK_SCREEN_MODE] ?: "FULL")
             }.getOrDefault(LockScreenContentMode.FULL),
-            themeMode = runCatching {
-                ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: "DYNAMIC")
-            }.getOrDefault(ThemeMode.DYNAMIC),
+            themeMode = when (prefs[Keys.THEME_MODE]) {
+                "LIGHT" -> ThemeMode.LIGHT
+                "DARK", "AMOLED" -> ThemeMode.DARK
+                else -> ThemeMode.DYNAMIC
+            },
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false
         )
     }

@@ -340,19 +340,116 @@ impl EventHandler for WorkerEventHandler {
                 let Ok(hs) = wa::HistorySync::decode(&mut raw.as_ref()) else {
                     return;
                 };
+                // Build pushname & LID->PN lookup maps from HistorySync metadata
+                let mut pushname_map: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::with_capacity(hs.pushnames.len());
+                for p in &hs.pushnames {
+                    if let (Some(id), Some(name)) = (p.id.as_deref(), p.pushname.as_deref()) {
+                        if !id.is_empty() && !name.is_empty() {
+                            pushname_map.insert(id.to_string(), name.to_string());
+                        }
+                    }
+                }
+                let mut lid_to_pn: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::with_capacity(hs.phone_number_to_lid_mappings.len());
+                for m in &hs.phone_number_to_lid_mappings {
+                    if let (Some(lid), Some(pn)) = (m.lid_jid.as_deref(), m.pn_jid.as_deref()) {
+                        if !lid.is_empty() && !pn.is_empty() {
+                            lid_to_pn.insert(lid.to_string(), pn.to_string());
+                        }
+                    }
+                }
+
+                // Emit status updates from HistorySync.status_v3_messages
+                for wm in &hs.status_v3_messages {
+                    let Some(key) = wm.key.as_option() else { continue; };
+                    let Some(raw_msg) = wm.message.as_option() else { continue; };
+                    let extracted = extract_message(raw_msg);
+                    if extracted.text.is_empty() && extracted.media_type.is_none() {
+                        continue;
+                    }
+                    let author_jid = key
+                        .participant
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .or(key.remote_jid.as_deref())
+                        .unwrap_or("status@broadcast");
+                    let author_name = wm
+                        .push_name
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| pushname_map.get(author_jid).map(|s| s.as_str()))
+                        .unwrap_or_else(|| author_jid.split('@').next().unwrap_or("Contact"));
+                    let ts_ms = wm.message_timestamp.unwrap_or(0) as i64 * 1000;
+                    self.emit(
+                        "STATUS_UPDATE",
+                        json!({
+                            "id": key.id.clone().unwrap_or_default(),
+                            "authorJid": author_jid,
+                            "authorName": author_name,
+                            "previewText": extracted.text,
+                            "timestampMs": ts_ms,
+                            "isMine": key.from_me.unwrap_or(false),
+                        }),
+                    );
+                }
+
                 let total = hs.conversations.len();
                 let mut chats_batch = Vec::with_capacity(50);
                 let mut msgs_batch = Vec::with_capacity(200);
 
                 for (idx, conv) in hs.conversations.iter().enumerate() {
+                    if conv.id == "status@broadcast" {
+                        for hm in &conv.messages {
+                            let Some(wm) = hm.message.as_option() else { continue; };
+                            let Some(key) = wm.key.as_option() else { continue; };
+                            let Some(raw_msg) = wm.message.as_option() else { continue; };
+                            let extracted = extract_message(raw_msg);
+                            if extracted.text.is_empty() && extracted.media_type.is_none() {
+                                continue;
+                            }
+                            let author_jid = key
+                                .participant
+                                .as_deref()
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("status@broadcast");
+                            let author_name = wm
+                                .push_name
+                                .as_deref()
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| pushname_map.get(author_jid).map(|s| s.as_str()))
+                                .unwrap_or_else(|| author_jid.split('@').next().unwrap_or("Contact"));
+                            let ts_ms = wm.message_timestamp.unwrap_or(0) as i64 * 1000;
+                            self.emit(
+                                "STATUS_UPDATE",
+                                json!({
+                                    "id": key.id.clone().unwrap_or_default(),
+                                    "authorJid": author_jid,
+                                    "authorName": author_name,
+                                    "previewText": extracted.text,
+                                    "timestampMs": ts_ms,
+                                    "isMine": key.from_me.unwrap_or(false),
+                                }),
+                            );
+                        }
+                        continue;
+                    }
+
                     let chat_jid = conv.id.clone();
                     let is_group = chat_jid.ends_with("@g.us");
-                    let phone = chat_jid.split('@').next().unwrap_or("").to_string();
+                    let resolved_pn = lid_to_pn
+                        .get(&chat_jid)
+                        .map(|s| s.as_str())
+                        .or(conv.pn_jid.as_deref().filter(|s| !s.is_empty()))
+                        .unwrap_or(&chat_jid);
+                    let phone = resolved_pn.split('@').next().unwrap_or("").to_string();
                     let display_name = conv
                         .name
                         .as_deref()
                         .filter(|s| !s.is_empty())
                         .or(conv.display_name.as_deref().filter(|s| !s.is_empty()))
+                        .or_else(|| pushname_map.get(&chat_jid).map(|s| s.as_str()))
+                        .or_else(|| pushname_map.get(resolved_pn).map(|s| s.as_str()))
                         .unwrap_or(&phone)
                         .to_string();
 
@@ -1011,30 +1108,45 @@ impl BridgeRuntime {
                     let mut slice = raw.as_slice();
                     let msg = wa::Message::decode(&mut slice)
                         .context("invalid wa::Message protobuf")?;
+                    let inner = crate::events::unwrap_message(&msg);
                     let file = std::fs::File::create(&dest)
                         .with_context(|| format!("failed to create {dest}"))?;
-                    if let Some(img) = msg.image_message.as_option() {
+                    let dl_res = if let Some(img) = inner.image_message.as_option() {
                         client
                             .download_to_writer(img, file, Default::default())
-                            .await?;
-                    } else if let Some(vid) = msg.video_message.as_option() {
+                            .await
+                            .map(|_| ())
+                            .map_err(anyhow::Error::from)
+                    } else if let Some(vid) = inner.video_message.as_option() {
                         client
                             .download_to_writer(vid, file, Default::default())
-                            .await?;
-                    } else if let Some(doc) = msg.document_message.as_option() {
+                            .await
+                            .map(|_| ())
+                            .map_err(anyhow::Error::from)
+                    } else if let Some(doc) = inner.document_message.as_option() {
                         client
                             .download_to_writer(doc, file, Default::default())
-                            .await?;
-                    } else if let Some(aud) = msg.audio_message.as_option() {
+                            .await
+                            .map(|_| ())
+                            .map_err(anyhow::Error::from)
+                    } else if let Some(aud) = inner.audio_message.as_option() {
                         client
                             .download_to_writer(aud, file, Default::default())
-                            .await?;
-                    } else if let Some(stk) = msg.sticker_message.as_option() {
+                            .await
+                            .map(|_| ())
+                            .map_err(anyhow::Error::from)
+                    } else if let Some(stk) = inner.sticker_message.as_option() {
                         client
                             .download_to_writer(stk, file, Default::default())
-                            .await?;
+                            .await
+                            .map(|_| ())
+                            .map_err(anyhow::Error::from)
                     } else {
-                        bail!("message contains no downloadable media");
+                        Err(anyhow!("message contains no downloadable media"))
+                    };
+                    if let Err(err) = dl_res {
+                        let _ = std::fs::remove_file(&dest);
+                        return Err(err);
                     }
                     Ok(serde_json::to_vec(&json!({ "ok": true, "path": dest }))?)
                 }
@@ -1240,5 +1352,45 @@ mod tests {
         assert_eq!(ext.mime_type.as_deref(), Some("application/pdf"));
         assert_eq!(ext.file_length, Some(42_000));
         assert!(!ext.raw_proto_b64.is_empty());
+    }
+
+    #[test]
+    fn unwrap_message_extracts_nested_document_with_caption_and_ephemeral() {
+        let mut doc = wa::message::DocumentMessage::default();
+        doc.file_name = Some("cdsco notice.pdf".to_string());
+        doc.mimetype = Some("application/pdf".to_string());
+        doc.file_length = Some(980_000);
+
+        let mut inner = wa::Message::default();
+        inner.document_message = MessageField::some(doc);
+
+        let mut doc_wrap = wa::message::FutureProofMessage::default();
+        doc_wrap.message = MessageField::some(inner);
+
+        let mut mid = wa::Message::default();
+        mid.document_with_caption_message = MessageField::some(doc_wrap);
+
+        let mut eph_wrap = wa::message::FutureProofMessage::default();
+        eph_wrap.message = MessageField::some(mid);
+
+        let mut wrapped = wa::Message::default();
+        wrapped.ephemeral_message = MessageField::some(eph_wrap);
+
+        let unwrapped = crate::events::unwrap_message(&wrapped);
+        assert!(unwrapped.document_message.as_option().is_some());
+        let ext = extract_message(&wrapped);
+        assert_eq!(ext.media_type.as_deref(), Some("document"));
+        assert_eq!(ext.file_name.as_deref(), Some("cdsco notice.pdf"));
+        assert_eq!(ext.mime_type.as_deref(), Some("application/pdf"));
+    }
+
+    #[test]
+    fn extract_message_handles_contact_cards() {
+        let mut contact = wa::message::ContactMessage::default();
+        contact.display_name = Some("Ashok Sir Honda Devli".to_string());
+        let mut msg = wa::Message::default();
+        msg.contact_message = MessageField::some(contact);
+        let ext = extract_message(&msg);
+        assert_eq!(ext.text, "👤 Ashok Sir Honda Devli");
     }
 }

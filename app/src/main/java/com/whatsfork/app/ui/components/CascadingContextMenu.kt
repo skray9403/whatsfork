@@ -108,7 +108,7 @@ fun CascadingMessageContextMenu(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.28f * overlayAlpha.value))
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.54f * overlayAlpha.value))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

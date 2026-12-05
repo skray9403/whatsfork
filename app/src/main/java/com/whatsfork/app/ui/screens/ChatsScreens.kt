@@ -8,7 +8,23 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.core.content.ContextCompat
+import com.whatsfork.app.util.ContactPhoneFormatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,7 +102,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatsRoot(
     chats: List<ChatEntity>,
@@ -101,10 +117,53 @@ fun ChatsRoot(
     onStartChatClick: () -> Unit = {},
     onStatusClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
+    onPinChats: (Set<String>, Boolean) -> Unit = { _, _ -> },
+    onMuteChats: (Set<String>, Boolean) -> Unit = { _, _ -> },
+    onArchiveChats: (Set<String>) -> Unit = {},
+    onDeleteChats: (Set<String>) -> Unit = {},
+    onSyncContacts: suspend () -> Int = { 0 },
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var selectedJids by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val inSelectionMode = selectedJids.isNotEmpty()
     val semantics = LocalWhatsForkSemantics.current
     val scope = rememberCoroutineScope()
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            scope.launch {
+                val count = onSyncContacts()
+                Toast.makeText(
+                    context,
+                    if (count > 0) "Synced contacts ($count chats updated)" else "Contacts synced",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            Toast.makeText(context, "Contacts permission denied", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val triggerContactSync: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            scope.launch {
+                val count = onSyncContacts()
+                Toast.makeText(
+                    context,
+                    if (count > 0) "Synced contacts ($count chats updated)" else "Contacts already up to date",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
     val statusDotColor = when (connectionState) {
         ConnectionState.CONNECTED -> semantics.statusConnected
         ConnectionState.RECONNECTING -> semantics.statusReconnecting
@@ -124,68 +183,140 @@ fun ChatsRoot(
             .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 1:1 2026 Google Messages top bar on `surfaceContainer`
+            // Contextual selection top bar OR normal WhatsFork top bar on `surfaceContainer`
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .heightIn(min = 60.dp)
-                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(CircleShape)
-                        .clickable(onClick = onDiagnosticsClick)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "WhatsFork",
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp),
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(statusDotColor)
-                    )
-                }
+                if (inSelectionMode) {
+                    val selectedChats = chats.filter { it.jid in selectedJids }
+                    val allPinned = selectedChats.isNotEmpty() && selectedChats.all { it.isPinned }
+                    val allMuted = selectedChats.isNotEmpty() && selectedChats.all { it.isMuted }
 
-                IconButton(
-                    onClick = onStatusClick,
-                    modifier = Modifier.semantics { contentDescription = "Status updates" }
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DonutLarge,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Spacer(Modifier.width(4.dp))
-
-                // Profile / Settings circular avatar with crisp Material You ring
-                Surface(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .semantics { contentDescription = "Settings and profile" },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-                    onClick = onSettingsClick
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    IconButton(onClick = { selectedJids = emptySet() }) {
                         Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(22.dp)
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear selection",
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+                    Text(
+                        text = "${selectedJids.size} selected",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = {
+                        onPinChats(selectedJids, !allPinned)
+                        selectedJids = emptySet()
+                    }) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = if (allPinned) "Unpin" else "Pin",
+                            tint = if (allPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = {
+                        onMuteChats(selectedJids, !allMuted)
+                        selectedJids = emptySet()
+                    }) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsOff,
+                            contentDescription = if (allMuted) "Unmute" else "Mute",
+                            tint = if (allMuted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = {
+                        onArchiveChats(selectedJids)
+                        selectedJids = emptySet()
+                    }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Archive,
+                            contentDescription = "Archive",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = {
+                        onDeleteChats(selectedJids)
+                        selectedJids = emptySet()
+                    }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = "Delete",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .clickable(onClick = onDiagnosticsClick)
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "WhatsFork",
+                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp),
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(statusDotColor)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onSearchClick,
+                        modifier = Modifier.semantics { contentDescription = "Search conversations" }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    IconButton(
+                        onClick = triggerContactSync,
+                        modifier = Modifier.semantics { contentDescription = "Sync device contacts" }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Contacts,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Spacer(Modifier.width(2.dp))
+
+                    // Profile / Settings circular avatar with crisp Material You ring
+                    Surface(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .semantics { contentDescription = "Settings and profile" },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                        onClick = onSettingsClick
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -353,9 +484,21 @@ fun ChatsRoot(
                         }
                     } else {
                         items(chats, key = { it.jid }) { chat ->
+                            val isSelected = chat.jid in selectedJids
                             ChatRow(
                                 chat = chat,
-                                onClick = { onChatClick(chat.jid) }
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (inSelectionMode) {
+                                        selectedJids = if (isSelected) selectedJids - chat.jid else selectedJids + chat.jid
+                                    } else {
+                                        onChatClick(chat.jid)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedJids = if (isSelected) selectedJids - chat.jid else selectedJids + chat.jid
+                                }
                             )
                         }
                     }
@@ -363,28 +506,23 @@ fun ChatsRoot(
             }
         }
 
-        // 1:1 2026 M3 Expressive Floating Bottom Action Cluster (matches 1000126103.png & 1000126104.png):
-        // - Top of list: [ 🔍 (circle) ] [ 💬 Start chat (extended pill) ]
-        // - Scrolled:    [ ↑ (scroll-to-top) ] above [ 🔍 Search (extended pill) ] [ 💬 (circle) ]
-        Column(
+        // Unclipped scroll-to-top pill floating cleanly above the unified Yumeiro dock
+        AnimatedVisibility(
+            visible = isScrolled,
+            enter = scaleIn(animationSpec = spatialSpec, initialScale = 0.7f) + fadeIn(),
+            exit = scaleOut(animationSpec = spatialSpec, targetScale = 0.7f) + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(bottom = 86.dp)
         ) {
-            AnimatedVisibility(
-                visible = isScrolled,
-                enter = scaleIn(animationSpec = spatialSpec, initialScale = 0.7f) + fadeIn(),
-                exit = scaleOut(animationSpec = spatialSpec, targetScale = 0.7f) + fadeOut()
-            ) {
+            Box(modifier = Modifier.padding(10.dp)) {
                 Surface(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .semantics { contentDescription = "Scroll to top" },
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     shadowElevation = 4.dp,
                     onClick = { scope.launch { listState.animateScrollToItem(0) } }
                 ) {
@@ -398,81 +536,6 @@ fun ChatsRoot(
                     }
                 }
             }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Search pill: 56dp circle at top -> extended "Search" pill when scrolled
-                Surface(
-                    modifier = Modifier
-                        .height(56.dp)
-                        .animateContentSize(animationSpec = sizeSpatialSpec)
-                        .semantics { contentDescription = "Search conversations" },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shadowElevation = 4.dp,
-                    onClick = onSearchClick
-                ) {
-                    Row(
-                        modifier = Modifier.padding(
-                            horizontal = if (isScrolled) 20.dp else 16.dp
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        if (isScrolled) {
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = "Search",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-
-                // Start chat pill: extended "Start chat" pill at top -> 56dp circle when scrolled
-                Surface(
-                    modifier = Modifier
-                        .height(56.dp)
-                        .animateContentSize(animationSpec = sizeSpatialSpec)
-                        .semantics { contentDescription = "Start chat" },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    shadowElevation = 4.dp,
-                    onClick = onStartChatClick
-                ) {
-                    Row(
-                        modifier = Modifier.padding(
-                            horizontal = if (!isScrolled) 22.dp else 16.dp
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ChatBubbleOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        if (!isScrolled) {
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = "Start chat",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -481,21 +544,34 @@ fun ChatsRoot(
  * 1:1 2026 Google Messages conversation row: 48dp circular avatar, bold unread title & 2-line preview,
  * short date/time stacked above a compact circular/pill unread count badge.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatRow(
     chat: ChatEntity,
     onClick: () -> Unit,
+    isSelected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val (avatarBg, avatarFg) = googleMessagesAvatarColors(chat.jid, isDark)
     val isUnread = chat.unreadCount > 0
+    val formattedTitle = remember(chat.displayName, chat.jid, chat.phoneNumber) {
+        ContactPhoneFormatter.formatChatTitle(chat.displayName, chat.jid, chat.phoneNumber)
+    }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .semantics { contentDescription = "Chat with ${chat.displayName}" }
-            .clickable(onClick = onClick)
+            .background(
+                if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                else androidx.compose.ui.graphics.Color.Transparent
+            )
+            .semantics { contentDescription = "Chat with $formattedTitle" }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .heightIn(min = 76.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top
@@ -505,18 +581,24 @@ fun ChatRow(
                 .padding(top = 2.dp)
                 .size(48.dp),
             shape = CircleShape,
-            color = avatarBg
+            color = if (isSelected) MaterialTheme.colorScheme.primary else avatarBg
         ) {
             Box(contentAlignment = Alignment.Center) {
                 when {
+                    isSelected -> Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
                     chat.isGroup -> Icon(
                         imageVector = Icons.Rounded.Group,
                         contentDescription = null,
                         tint = avatarFg,
                         modifier = Modifier.size(24.dp)
                     )
-                    chat.displayName.firstOrNull()?.isLetter() == true -> Text(
-                        text = chat.displayName.take(1).uppercase(),
+                    formattedTitle.firstOrNull()?.isLetter() == true -> Text(
+                        text = formattedTitle.take(1).uppercase(),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Medium,
                         color = avatarFg
@@ -537,7 +619,7 @@ fun ChatRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = chat.displayName,
+                    text = formattedTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
                     color = MaterialTheme.colorScheme.onSurface,

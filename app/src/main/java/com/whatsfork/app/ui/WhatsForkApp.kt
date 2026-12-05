@@ -1,6 +1,12 @@
 package com.whatsfork.app.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.webkit.MimeTypeMap
+import android.widget.Toast
 import androidx.activity.BackEventCompat
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -38,10 +44,13 @@ import androidx.compose.ui.Modifier
 import com.whatsfork.app.WhatsForkApplication
 import com.whatsfork.app.bridge.WaEvent
 import com.whatsfork.app.bridge.WaGroupInfo
+import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.db.StatusEntity
+import java.io.File
 import com.whatsfork.app.data.preferences.UserPreferences
 import com.whatsfork.app.ui.components.RootTab
 import com.whatsfork.app.ui.components.WhatsForkDockSpecs
+import com.whatsfork.app.ui.components.WhatsForkFloatingDock
 import com.whatsfork.app.ui.components.ZeroSumMorphingDock
 import com.whatsfork.app.ui.screens.AboutRisksScreen
 import com.whatsfork.app.ui.screens.AppLockGate
@@ -111,6 +120,7 @@ fun WhatsForkApp(
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             app.syncRepository.startBridge()
+            app.syncRepository.syncContactsAndEnrichChats()
         }
         app.bridge.events.collect { ev ->
             when (ev) {
@@ -132,8 +142,67 @@ fun WhatsForkApp(
         }
     }
 
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Chats) }
+
+    val handleOpenMedia: (MessageEntity) -> Unit = { m ->
+        scope.launch {
+            val existingFile = m.mediaPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+            val result: Result<File> = if (existingFile != null) {
+                Result.success(existingFile)
+            } else {
+                app.syncRepository.downloadMedia(m)
+            }
+            val file = result.getOrNull()
+            if (file == null) {
+                val rawErr = result.exceptionOrNull()?.message.orEmpty()
+                val friendly = when {
+                    rawErr.contains("404") || rawErr.contains("410") ->
+                        "Media expired on WhatsApp servers"
+                    rawErr.isNotBlank() ->
+                        "Couldn't download: ${rawErr.take(90)}"
+                    else ->
+                        "Couldn't download media"
+                }
+                Toast.makeText(context, friendly, Toast.LENGTH_LONG).show()
+            } else {
+                when (m.mediaType) {
+                    "image", "sticker", null -> {
+                        backStack.add(AppRoute.MediaViewer(file.absolutePath, m.mediaLabel ?: "Media"))
+                    }
+                    "voice", "audio" -> {
+                        Toast.makeText(context, "Voice note downloaded — tap to play", Toast.LENGTH_SHORT).show()
+                    }
+                    else -> {
+                        val ext = file.extension.lowercase()
+                        val mime = m.mimeType?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                            ?: if (ext == "pdf") "application/pdf" else "*/*"
+                        runCatching {
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                file
+                            )
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, mime)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(intent, m.fileName ?: "Open file"))
+                        }.onFailure { err ->
+                            val msg = if (err is ActivityNotFoundException) {
+                                "No app installed to open ${m.fileName ?: "this file"}"
+                            } else {
+                                "Couldn't open file: ${err.message ?: "unknown error"}"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
     var activeTab by remember { mutableStateOf(RootTab.CHATS) }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var predictiveBackEdge by remember { mutableStateOf(BackEventCompat.EDGE_LEFT) }
@@ -295,8 +364,22 @@ fun WhatsForkApp(
                                                 },
                                                 onSettingsClick = {
                                                     activeTab = RootTab.SETTINGS
+                                                    backStack.clear()
                                                     backStack.add(AppRoute.Settings)
-                                                }
+                                                },
+                                                onPinChats = { jids, pin ->
+                                                    scope.launch { jids.forEach { app.syncRepository.setChatPinned(it, pin) } }
+                                                },
+                                                onMuteChats = { jids, mute ->
+                                                    scope.launch { jids.forEach { app.syncRepository.setChatMuted(it, mute) } }
+                                                },
+                                                onArchiveChats = { jids ->
+                                                    scope.launch { jids.forEach { app.syncRepository.setChatArchived(it, true) } }
+                                                },
+                                                onDeleteChats = { jids ->
+                                                    scope.launch { app.syncRepository.deleteChats(jids) }
+                                                },
+                                                onSyncContacts = { app.syncRepository.syncContactsAndEnrichChats() }
                                             )
                                         }
                                     },
@@ -352,14 +435,7 @@ fun WhatsForkApp(
                                                     onRetryUndecryptable = { _ ->
                                                         app.bridge.sendCommand("RECONNECT_NETWORK")
                                                     },
-                                                    onOpenMedia = { m ->
-                                                        scope.launch {
-                                                            val path = m.mediaPath ?: app.syncRepository.downloadMedia(m).getOrNull()?.absolutePath
-                                                            if (path != null && (m.mediaType == "image" || m.mediaType == "sticker" || m.mediaType == null)) {
-                                                                backStack.add(AppRoute.MediaViewer(path, m.mediaLabel ?: "Media"))
-                                                            }
-                                                        }
-                                                    },
+                                                    onOpenMedia = handleOpenMedia,
                                                     onOpenChatInfo = { backStack.add(AppRoute.ChatInfo(selectedJid)) },
                                                     onBack = { scope.launch { navigator.navigateBack() } }
                                                 )
@@ -414,14 +490,7 @@ fun WhatsForkApp(
                                         scope.launch { app.syncRepository.sendTyping(route.chatJid, composing) }
                                     },
                                     onRetryUndecryptable = { _ -> app.bridge.sendCommand("RECONNECT_NETWORK") },
-                                    onOpenMedia = { m ->
-                                        scope.launch {
-                                            val path = m.mediaPath ?: app.syncRepository.downloadMedia(m).getOrNull()?.absolutePath
-                                            if (path != null && (m.mediaType == "image" || m.mediaType == "sticker" || m.mediaType == null)) {
-                                                backStack.add(AppRoute.MediaViewer(path, m.mediaLabel ?: "Media"))
-                                            }
-                                        }
-                                    },
+                                    onOpenMedia = handleOpenMedia,
                                     onOpenChatInfo = { backStack.add(AppRoute.ChatInfo(route.chatJid)) },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
@@ -544,39 +613,34 @@ fun WhatsForkApp(
 
                         }
 
-                        val showDock = currentRoute is AppRoute.Status ||
-                            currentRoute is AppRoute.Settings ||
-                            currentRoute is AppRoute.SettingsSub
+                        val showDock = currentRoute is AppRoute.Chats ||
+                            currentRoute is AppRoute.Status ||
+                            currentRoute is AppRoute.Settings
 
-                        ZeroSumMorphingDock(
-                            currentSpec = dockSpecFor(currentRoute, activeTab),
-                            previousSpec = dockSpecFor(previousRoute, activeTab),
-                            predictiveBackProgress = predictiveBackProgress,
-                            activeTab = activeTab,
-                            isScrolled = isScrolled && currentRoute is AppRoute.Chats,
-                            visible = showDock,
-                            onTabSelected = { tab ->
-                                activeTab = tab
-                                backStack.clear()
-                                backStack.add(
-                                    when (tab) {
-                                        RootTab.CHATS -> AppRoute.Chats
-                                        RootTab.STATUS -> AppRoute.Status
-                                        RootTab.SETTINGS -> AppRoute.Settings
+                        if (showDock) {
+                            WhatsForkFloatingDock(
+                                activeTab = activeTab,
+                                onSelectTab = { tab ->
+                                    activeTab = tab
+                                    backStack.clear()
+                                    backStack.add(
+                                        when (tab) {
+                                            RootTab.CHATS -> AppRoute.Chats
+                                            RootTab.STATUS -> AppRoute.Status
+                                            RootTab.SETTINGS -> AppRoute.Settings
+                                        }
+                                    )
+                                },
+                                onActionClick = {
+                                    when (activeTab) {
+                                        RootTab.CHATS -> backStack.add(AppRoute.ContactPicker)
+                                        RootTab.STATUS -> backStack.add(AppRoute.StatusComposer)
+                                        RootTab.SETTINGS -> backStack.add(AppRoute.Search)
                                     }
-                                )
-                            },
-                            onFabClick = {
-                                when (activeTab) {
-                                    RootTab.CHATS -> backStack.add(AppRoute.ContactPicker)
-                                    RootTab.STATUS -> backStack.add(AppRoute.StatusComposer)
-                                    RootTab.SETTINGS -> Unit
-                                }
-                            },
-                            onBackClick = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
-                            onRightActionClick = {},
-                            modifier = Modifier.align(Alignment.BottomCenter)
-                        )
+                                },
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            )
+                        }
                     }
                 }
             }

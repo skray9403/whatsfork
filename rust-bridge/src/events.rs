@@ -26,9 +26,40 @@ pub struct ExtractedMessage {
     pub raw_proto_b64: String,
 }
 
+/// Unwraps WhatsApp FutureProofMessage containers (ephemeral, view-once,
+/// document-with-caption, edited) so both metadata extraction and media
+/// decryption see the inner message payload.
+pub fn unwrap_message<'a>(mut msg: &'a wa::Message) -> &'a wa::Message {
+    for _ in 0..6 {
+        let next = msg
+            .ephemeral_message
+            .as_option()
+            .and_then(|f| f.message.as_option())
+            .or_else(|| msg.view_once_message.as_option().and_then(|f| f.message.as_option()))
+            .or_else(|| msg.view_once_message_v2.as_option().and_then(|f| f.message.as_option()))
+            .or_else(|| {
+                msg.view_once_message_v2_extension
+                    .as_option()
+                    .and_then(|f| f.message.as_option())
+            })
+            .or_else(|| {
+                msg.document_with_caption_message
+                    .as_option()
+                    .and_then(|f| f.message.as_option())
+            })
+            .or_else(|| msg.edited_message.as_option().and_then(|f| f.message.as_option()));
+        match next {
+            Some(inner) => msg = inner,
+            None => break,
+        }
+    }
+    msg
+}
+
 pub fn extract_message(msg: &wa::Message) -> ExtractedMessage {
     let raw_bytes = msg.encode_to_vec();
     let raw_proto_b64 = base64::engine::general_purpose::STANDARD.encode(&raw_bytes);
+    let msg = unwrap_message(msg);
 
     let mut out = ExtractedMessage {
         raw_proto_b64,
@@ -144,6 +175,48 @@ pub fn extract_message(msg: &wa::Message) -> ExtractedMessage {
 {}", opts.join("
 "))
         };
+        return out;
+    }
+
+    if let Some(c) = msg.contact_message.as_option() {
+        let name = c
+            .display_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Contact");
+        out.text = format!("👤 {name}");
+        return out;
+    }
+
+    if let Some(ca) = msg.contacts_array_message.as_option() {
+        let label = ca
+            .display_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("👤 {s}"))
+            .unwrap_or_else(|| format!("👤 {} contacts", ca.contacts.len().max(1)));
+        out.text = label;
+        return out;
+    }
+
+    if let Some(loc) = msg.location_message.as_option() {
+        let label = loc
+            .name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or(loc.address.as_deref().filter(|s| !s.is_empty()))
+            .unwrap_or("Location");
+        out.text = format!("📍 {label}");
+        return out;
+    }
+
+    if let Some(live) = msg.live_location_message.as_option() {
+        let label = live
+            .caption
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Live location");
+        out.text = format!("📍 {label}");
         return out;
     }
 
