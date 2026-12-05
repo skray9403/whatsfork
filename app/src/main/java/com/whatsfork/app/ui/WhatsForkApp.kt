@@ -67,7 +67,8 @@ import com.whatsfork.app.ui.screens.ListsSettingsScreen
 import com.whatsfork.app.ui.screens.ProfileSettingsScreen
 import com.whatsfork.app.util.ContactPhoneFormatter
 import com.whatsfork.app.ui.screens.ChatsRoot
-import com.whatsfork.app.ui.screens.ConnectionDiagnosticsScreen
+import com.whatsfork.app.data.repository.ChannelMessageInfo
+import com.whatsfork.app.ui.screens.ChannelDetailScreen
 import com.whatsfork.app.ui.screens.ContactPickerScreen
 import com.whatsfork.app.ui.screens.DeviceLinkingScreen
 import com.whatsfork.app.ui.screens.MediaViewerOverlay
@@ -80,7 +81,7 @@ import com.whatsfork.app.ui.screens.SettingsSubRoute
 import com.whatsfork.app.ui.screens.StatusComposerScreen
 import com.whatsfork.app.ui.screens.StatusRoot
 import com.whatsfork.app.ui.screens.StatusViewerOverlay
-import com.whatsfork.app.ui.screens.StorageSettingsScreen
+import com.whatsfork.app.ui.screens.StorageAndDeviceSettingsScreen
 import com.whatsfork.app.ui.theme.WhatsForkTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +104,7 @@ sealed interface AppRoute {
     data object Archived : AppRoute
     data class StatusViewer(val status: StatusEntity) : AppRoute
     data object StatusComposer : AppRoute
+    data class ChannelDetail(val channelJid: String) : AppRoute
     data class SettingsSub(val sub: SettingsSubRoute) : AppRoute
 }
 
@@ -124,6 +126,7 @@ fun WhatsForkApp(
     val avatarPaths by app.syncRepository.avatarPaths.collectAsState()
     val presenceByChat by app.syncRepository.presenceByChat.collectAsState()
     val blockedJids by app.syncRepository.blockedJids.collectAsState()
+    val channels by app.syncRepository.channels.collectAsState()
 
     var unlockedThisSession by remember { mutableStateOf(false) }
     var pairingCode by remember { mutableStateOf<String?>(null) }
@@ -382,7 +385,7 @@ fun WhatsForkApp(
                                                 onSearchClick = { backStack.add(AppRoute.Search) },
                                                 onArchivedClick = { backStack.add(AppRoute.Archived) },
                                                 onDiagnosticsClick = {
-                                                    backStack.add(AppRoute.SettingsSub(SettingsSubRoute.CONNECTION))
+                                                    backStack.add(AppRoute.SettingsSub(SettingsSubRoute.STORAGE))
                                                 },
                                                 onStartChatClick = { backStack.add(AppRoute.ContactPicker) },
                                                 onStatusClick = {
@@ -704,19 +707,59 @@ fun WhatsForkApp(
                                 onChatClick = { jid -> backStack.add(AppRoute.ChatDetail(jid)) },
                                 onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                             )
-                            AppRoute.Status -> StatusRoot(
-                                statuses = statuses,
-                                onOpenStatus = { st ->
-                                    scope.launch { app.syncRepository.markStatusViewed(st.id) }
-                                    backStack.add(AppRoute.StatusViewer(st))
+                            AppRoute.Status -> {
+                                var isLoadingChannels by remember { mutableStateOf(false) }
+                                LaunchedEffect(Unit) {
+                                    isLoadingChannels = true
+                                    app.syncRepository.refreshChannels()
+                                    isLoadingChannels = false
                                 }
-                            )
+                                StatusRoot(
+                                    statuses = statuses,
+                                    channels = channels,
+                                    avatarPaths = avatarPaths,
+                                    isLoadingChannels = isLoadingChannels,
+                                    onRequestAvatar = { key -> app.syncRepository.ensureAvatarLoaded(key, preview = true) },
+                                    onOpenStatus = { st ->
+                                        scope.launch { app.syncRepository.markStatusViewed(st.id) }
+                                        backStack.add(AppRoute.StatusViewer(st))
+                                    },
+                                    onRefreshChannels = {
+                                        scope.launch {
+                                            isLoadingChannels = true
+                                            val res = app.syncRepository.refreshChannels()
+                                            isLoadingChannels = false
+                                            if (res.isFailure) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Couldn't load channels: ${res.exceptionOrNull()?.message ?: "error"}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    onOpenChannel = { ch ->
+                                        backStack.add(AppRoute.ChannelDetail(ch.jid))
+                                    }
+                                )
+                            }
                             is AppRoute.StatusViewer -> StatusViewerOverlay(
                                 status = route.status,
+                                imagePath = app.syncRepository.statusImageFile(route.status.id)?.absolutePath,
+                                onDelete = if (route.status.isMine) {
+                                    {
+                                        scope.launch {
+                                            val res = app.syncRepository.revokeStatus(route.status.id)
+                                            val msg = if (res.isSuccess) "Status deleted" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                    }
+                                } else null,
                                 onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                             )
                             AppRoute.StatusComposer -> StatusComposerScreen(
-                                onPostStatus = { text ->
+                                onPostTextStatus = { text ->
                                     scope.launch {
                                         val res = app.syncRepository.postTextStatus(text)
                                         val msg = if (res.isSuccess) "Status posted" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
@@ -724,10 +767,72 @@ fun WhatsForkApp(
                                     }
                                     if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
                                 },
+                                onPostImageStatus = { uri, caption ->
+                                    scope.launch {
+                                        Toast.makeText(context, "Uploading photo status…", Toast.LENGTH_SHORT).show()
+                                        val res = app.syncRepository.postImageStatus(uri, caption)
+                                        val msg = if (res.isSuccess) "Photo status posted" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                    if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                },
                                 onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                             )
+                            is AppRoute.ChannelDetail -> {
+                                val channel = channels.firstOrNull { it.jid == route.channelJid }
+                                var channelMessages by remember(route.channelJid) { mutableStateOf<List<ChannelMessageInfo>>(emptyList()) }
+                                var isLoadingMsgs by remember(route.channelJid) { mutableStateOf(true) }
+                                LaunchedEffect(route.channelJid) {
+                                    isLoadingMsgs = true
+                                    channelMessages = app.syncRepository.fetchChannelMessages(route.channelJid).getOrDefault(emptyList())
+                                    isLoadingMsgs = false
+                                }
+                                if (channel != null) {
+                                    ChannelDetailScreen(
+                                        channel = channel,
+                                        messages = channelMessages,
+                                        isLoading = isLoadingMsgs,
+                                        onRefresh = {
+                                            scope.launch {
+                                                isLoadingMsgs = true
+                                                channelMessages = app.syncRepository.fetchChannelMessages(route.channelJid).getOrDefault(channelMessages)
+                                                isLoadingMsgs = false
+                                            }
+                                        },
+                                        onToggleMute = { muted ->
+                                            scope.launch {
+                                                val res = app.syncRepository.muteChannel(route.channelJid, muted)
+                                                val msg = if (res.isSuccess) {
+                                                    if (muted) "Channel muted" else "Channel unmuted"
+                                                } else {
+                                                    "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                                }
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onUnfollow = {
+                                            scope.launch {
+                                                val res = app.syncRepository.leaveChannel(route.channelJid)
+                                                val msg = if (res.isSuccess) "Unfollowed channel" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                if (res.isSuccess && backStack.size > 1) {
+                                                    backStack.removeAt(backStack.lastIndex)
+                                                }
+                                            }
+                                        },
+                                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                    )
+                                } else {
+                                    LaunchedEffect(Unit) {
+                                        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                    }
+                                }
+                            }
                             AppRoute.Settings -> SettingsRoot(
+                                prefs = prefs,
+                                avatarPath = avatarPaths["me"],
                                 connectionState = connectionState,
+                                onRequestOwnAvatar = { app.syncRepository.ensureAvatarLoaded("me", preview = false) },
                                 onOpenSubRoute = { sub -> backStack.add(AppRoute.SettingsSub(sub)) },
                                 onSyncContacts = { app.syncRepository.syncContactsAndEnrichChats() },
                                 onBack = {
@@ -774,6 +879,7 @@ fun WhatsForkApp(
                                     onSelectFontSize = { scope.launch { app.prefsRepository.setChatFontSize(it) } },
                                     onToggleKeepArchived = { scope.launch { app.prefsRepository.setKeepChatsArchived(it) } },
                                     onOpenDefaultChatTheme = { backStack.add(AppRoute.ChatTheme(null)) },
+                                    onOpenLists = { backStack.add(AppRoute.SettingsSub(SettingsSubRoute.LISTS)) },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                                 SettingsSubRoute.LISTS -> ListsSettingsScreen(
@@ -787,12 +893,13 @@ fun WhatsForkApp(
                                     },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
-                                SettingsSubRoute.CONNECTION -> ConnectionDiagnosticsScreen(
-                                    connectionState = connectionState,
-                                    aarVersion = app.bridge.aarProtocolVersion,
-                                    onReconnect = { app.syncRepository.startBridge() }
+                                SettingsSubRoute.NOTIFICATIONS -> NotificationSettingsScreen(
+                                    prefs = prefs,
+                                    onToggleConversationTones = { scope.launch { app.prefsRepository.setConversationTones(it) } },
+                                    onToggleHighPriority = { scope.launch { app.prefsRepository.setHighPriorityNotifications(it) } },
+                                    onToggleReactionNotifications = { scope.launch { app.prefsRepository.setReactionNotifications(it) } },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
-                                SettingsSubRoute.NOTIFICATIONS -> NotificationSettingsScreen()
                                 SettingsSubRoute.PRIVACY -> {
                                     LaunchedEffect(Unit) { app.syncRepository.refreshBlocklist() }
                                     PrivacySettingsScreen(
@@ -828,20 +935,27 @@ fun WhatsForkApp(
                                 }
                                 SettingsSubRoute.STORAGE -> {
                                     var cacheBytes by remember { mutableStateOf(app.syncRepository.calculateCacheBytes()) }
-                                    StorageSettingsScreen(
+                                    StorageAndDeviceSettingsScreen(
+                                        connectionState = connectionState,
+                                        aarVersion = app.bridge.aarProtocolVersion,
                                         cacheBytes = cacheBytes,
+                                        onReconnect = { app.syncRepository.startBridge() },
                                         onClearCache = {
                                             app.syncRepository.clearMediaCache()
                                             cacheBytes = app.syncRepository.calculateCacheBytes()
-                                        }
+                                        },
+                                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                     )
                                 }
                                 SettingsSubRoute.APPEARANCE -> AppearanceSettingsScreen(
                                     prefs = prefs,
                                     onSelectTheme = { scope.launch { app.prefsRepository.setThemeMode(it) } },
-                                    onToggleReducedMotion = { scope.launch { app.prefsRepository.setReducedMotion(it) } }
+                                    onToggleReducedMotion = { scope.launch { app.prefsRepository.setReducedMotion(it) } },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
-                                SettingsSubRoute.ABOUT -> AboutRisksScreen()
+                                SettingsSubRoute.ABOUT -> AboutRisksScreen(
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
                             }
                         }
 

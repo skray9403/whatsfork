@@ -121,6 +121,8 @@ pub struct BridgeCommand {
     pub expiration_sec: Option<u32>,
     #[serde(default)]
     pub recipients: Option<Vec<String>>,
+    #[serde(default)]
+    pub count: Option<u32>,
 }
 
 fn generate_message_secret() -> Vec<u8> {
@@ -1537,6 +1539,180 @@ impl BridgeRuntime {
                         "serverId": resp.message_id.to_string(),
                     }))?)
                 }
+                "POST_IMAGE_STATUS" => {
+                    let path = cmd
+                        .file_path
+                        .as_deref()
+                        .context("POST_IMAGE_STATUS requires filePath")?;
+                    let bytes = tokio::fs::read(path)
+                        .await
+                        .with_context(|| format!("failed reading image status {path}"))?;
+                    let thumb = cmd
+                        .jpeg_thumb_base64
+                        .as_deref()
+                        .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+                        .unwrap_or_default();
+                    let upload = client
+                        .upload(bytes, MediaType::Image, UploadOptions::default())
+                        .await
+                        .map_err(|e| anyhow!("status image upload failed: {e}"))?;
+                    let mut recipient_jids: Vec<Jid> = cmd
+                        .recipients
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|s| s.parse::<Jid>().ok())
+                        .collect();
+                    if recipient_jids.is_empty() {
+                        if let Ok(map) = contacts_ref.lock() {
+                            for k in map.keys() {
+                                if !k.ends_with("@g.us") && k != "status@broadcast" {
+                                    if let Ok(j) = k.parse::<Jid>() {
+                                        recipient_jids.push(j);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let resp = client
+                        .status()
+                        .send_image(
+                            upload,
+                            thumb,
+                            cmd.caption.as_deref().filter(|s| !s.is_empty()),
+                            &recipient_jids,
+                            StatusSendOptions::default(),
+                        )
+                        .await
+                        .map_err(|e| anyhow!("status send_image failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "serverId": resp.message_id.to_string(),
+                    }))?)
+                }
+                "REVOKE_STATUS" => {
+                    let target_id = cmd
+                        .target_msg_id
+                        .as_deref()
+                        .context("REVOKE_STATUS requires targetMsgId")?;
+                    let mut recipient_jids: Vec<Jid> = cmd
+                        .recipients
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|s| s.parse::<Jid>().ok())
+                        .collect();
+                    if recipient_jids.is_empty() {
+                        if let Ok(map) = contacts_ref.lock() {
+                            for k in map.keys() {
+                                if !k.ends_with("@g.us") && k != "status@broadcast" {
+                                    if let Ok(j) = k.parse::<Jid>() {
+                                        recipient_jids.push(j);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let _ = client
+                        .status()
+                        .revoke(
+                            whatsapp_rust::MessageId::new(target_id).map_err(|e| anyhow!("invalid status messageId: {e}"))?,
+                            &recipient_jids,
+                            StatusSendOptions::default(),
+                        )
+                        .await
+                        .map_err(|e| anyhow!("status revoke failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "LIST_CHANNELS" => {
+                    let list = client
+                        .newsletter()
+                        .list_subscribed()
+                        .await
+                        .map_err(|e| anyhow!("list_subscribed channels failed: {e}"))?;
+                    let channels: Vec<Value> = list
+                        .into_iter()
+                        .map(|n| {
+                            json!({
+                                "jid": n.jid.to_string(),
+                                "name": n.name,
+                                "description": n.description.unwrap_or_default(),
+                                "subscriberCount": n.subscriber_count,
+                                "muted": n.muted.unwrap_or(false),
+                                "pictureUrl": n.picture_url.or(n.preview_url).unwrap_or_default(),
+                            })
+                        })
+                        .collect();
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "channels": channels,
+                    }))?)
+                }
+                "GET_CHANNEL_MESSAGES" => {
+                    let raw = cmd
+                        .chat_jid
+                        .as_deref()
+                        .context("GET_CHANNEL_MESSAGES requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid channel JID")?;
+                    let count = cmd.count.unwrap_or(25).clamp(1, 50);
+                    let msgs = client
+                        .newsletter()
+                        .get_messages(jid, count, None)
+                        .await
+                        .map_err(|e| anyhow!("get_messages channel failed: {e}"))?;
+                    let out: Vec<Value> = msgs
+                        .into_iter()
+                        .map(|m| {
+                            let body = m
+                                .message
+                                .as_ref()
+                                .map(|proto| {
+                                    let ex = extract_message(proto);
+                                    if !ex.text.is_empty() {
+                                        ex.text
+                                    } else {
+                                        ex.media_type.unwrap_or_else(|| "Media update".to_string())
+                                    }
+                                })
+                                .unwrap_or_else(|| "Channel update".to_string());
+                            let rxns: Vec<Value> = m
+                                .reactions
+                                .into_iter()
+                                .take(5)
+                                .map(|r| json!({ "emoji": r.code, "count": r.count }))
+                                .collect();
+                            json!({
+                                "serverId": m.server_id,
+                                "text": body,
+                                "timestampMs": m.timestamp * 1000,
+                                "viewsCount": m.views_count.unwrap_or(0),
+                                "reactions": rxns,
+                            })
+                        })
+                        .collect();
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "messages": out,
+                    }))?)
+                }
+                "MUTE_CHANNEL" => {
+                    let raw = cmd.chat_jid.as_deref().context("MUTE_CHANNEL requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid channel JID")?;
+                    client
+                        .newsletter()
+                        .set_follower_mute(&jid, cmd.muted.unwrap_or(false))
+                        .await
+                        .map_err(|e| anyhow!("mute channel failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "LEAVE_CHANNEL" => {
+                    let raw = cmd.chat_jid.as_deref().context("LEAVE_CHANNEL requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid channel JID")?;
+                    client
+                        .newsletter()
+                        .leave(&jid)
+                        .await
+                        .map_err(|e| anyhow!("leave channel failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
                 other => bail!("unsupported bridge command: {other}"),
             }
         })
@@ -1552,6 +1728,30 @@ mod tests {
         let rt = BridgeRuntime::new().unwrap();
         let err = rt.send_command(br#"{"type":"DOES_NOT_EXIST"}"#).unwrap_err();
         assert!(err.to_string().contains("bridge not initialized"));
+    }
+
+    #[test]
+    fn channels_and_media_status_commands_deserialize() {
+        let ch: BridgeCommand = serde_json::from_str(
+            r#"{"type":"GET_CHANNEL_MESSAGES","chatJid":"120363000000@newsletter","count":20}"#,
+        )
+        .unwrap();
+        assert_eq!(ch.kind, "GET_CHANNEL_MESSAGES");
+        assert_eq!(ch.count, Some(20));
+
+        let img_st: BridgeCommand = serde_json::from_str(
+            r#"{"type":"POST_IMAGE_STATUS","filePath":"/tmp/s.jpg","caption":"Sunset"}"#,
+        )
+        .unwrap();
+        assert_eq!(img_st.kind, "POST_IMAGE_STATUS");
+        assert_eq!(img_st.caption.as_deref(), Some("Sunset"));
+
+        let rev: BridgeCommand = serde_json::from_str(
+            r#"{"type":"REVOKE_STATUS","targetMsgId":"ABC123"}"#,
+        )
+        .unwrap();
+        assert_eq!(rev.kind, "REVOKE_STATUS");
+        assert_eq!(rev.target_msg_id.as_deref(), Some("ABC123"));
     }
 
     #[test]

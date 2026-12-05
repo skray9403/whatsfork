@@ -76,7 +76,7 @@ fun WhatsForkFloatingDock(
         else -> Icons.Outlined.ChatBubbleOutline
     }
     val fabContentDesc = when (activeTab) {
-        RootTab.STATUS -> "New status"
+        RootTab.STATUS -> "New update"
         else -> "Start chat"
     }
 
@@ -114,7 +114,7 @@ fun WhatsForkFloatingDock(
                         onClick = { onSelectTab(RootTab.CHATS) }
                     )
                     DockTabItem(
-                        label = "Status",
+                        label = "Updates",
                         selectedIcon = Icons.Rounded.DonutLarge,
                         unselectedIcon = Icons.Outlined.DonutLarge,
                         selected = activeTab == RootTab.STATUS,

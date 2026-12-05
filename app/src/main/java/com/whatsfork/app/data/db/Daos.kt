@@ -159,6 +159,9 @@ interface StatusDao {
     @Query("UPDATE status_updates SET isViewed = 1 WHERE id = :id")
     suspend fun markViewed(id: String)
 
+    @Query("DELETE FROM status_updates WHERE id = :id")
+    suspend fun deleteStatus(id: String)
+
     @Query("DELETE FROM status_updates")
     suspend fun deleteAllStatuses()
 }

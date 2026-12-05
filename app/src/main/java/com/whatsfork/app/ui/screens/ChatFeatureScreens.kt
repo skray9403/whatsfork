@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
@@ -1101,6 +1102,7 @@ fun ChatsSettingsScreen(
     onSelectFontSize: (ChatFontSize) -> Unit,
     onToggleKeepArchived: (Boolean) -> Unit,
     onOpenDefaultChatTheme: () -> Unit,
+    onOpenLists: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1110,7 +1112,7 @@ fun ChatsSettingsScreen(
             .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         FloatingPillHeader(
-            title = "Chats",
+            title = "Chats & Lists",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
             onLeadingClick = onBack
         )
@@ -1129,6 +1131,40 @@ fun ChatsSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
+                item(key = "manage_lists") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenLists),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Lists & Filter Pills", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = if (prefs.customLists.isEmpty()) {
+                                        "Manage favourites & custom chat filters"
+                                    } else {
+                                        "${prefs.customLists.size} custom list(s) · Filter pills & favourites"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 item {
                     Surface(
                         modifier = Modifier

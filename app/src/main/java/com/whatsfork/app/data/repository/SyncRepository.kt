@@ -57,6 +57,28 @@ data class PresenceInfo(
     val lastSeenMs: Long? = null
 )
 
+data class ChannelInfo(
+    val jid: String,
+    val name: String,
+    val description: String = "",
+    val subscriberCount: Long? = null,
+    val muted: Boolean = false,
+    val pictureUrl: String = ""
+)
+
+data class ChannelReactionInfo(
+    val emoji: String,
+    val count: Long
+)
+
+data class ChannelMessageInfo(
+    val serverId: Long,
+    val text: String,
+    val timestampMs: Long,
+    val viewsCount: Long = 0L,
+    val reactions: List<ChannelReactionInfo> = emptyList()
+)
+
 data class HistorySyncUiState(
     val isSyncing: Boolean = false,
     val syncedChats: Int = 0,
@@ -86,6 +108,9 @@ class SyncRepository(
 
     private val _blockedJids = MutableStateFlow<Set<String>>(emptySet())
     val blockedJids: StateFlow<Set<String>> = _blockedJids.asStateFlow()
+
+    private val _channels = MutableStateFlow<List<ChannelInfo>>(emptyList())
+    val channels: StateFlow<List<ChannelInfo>> = _channels.asStateFlow()
 
     private val _avatarPaths = MutableStateFlow<Map<String, String>>(emptyMap())
     val avatarPaths: StateFlow<Map<String, String>> = _avatarPaths.asStateFlow()
@@ -639,6 +664,162 @@ class SyncRepository(
                     )
                 )
             )
+        }
+    }
+
+    fun statusImageFile(statusId: String): File? {
+        val safe = statusId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        return File(decryptedMediaCacheDir(), "status_${safe}.jpg").takeIf { it.exists() && it.length() > 0L }
+    }
+
+    suspend fun postImageStatus(uri: Uri, caption: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val rawBitmap = context.contentResolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(input)
+            } ?: error("Could not read selected image")
+            val maxEdge = 1280
+            val scale = minOf(1f, maxEdge.toFloat() / maxOf(rawBitmap.width, rawBitmap.height).toFloat())
+            val outW = (rawBitmap.width * scale).toInt().coerceAtLeast(1)
+            val outH = (rawBitmap.height * scale).toInt().coerceAtLeast(1)
+            val scaled = if (scale < 1f) Bitmap.createScaledBitmap(rawBitmap, outW, outH, true) else rawBitmap
+            val imgBaos = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 86, imgBaos)
+            val jpegBytes = imgBaos.toByteArray()
+
+            val thumbScale = minOf(1f, 96f / maxOf(scaled.width, scaled.height).toFloat())
+            val thumbW = (scaled.width * thumbScale).toInt().coerceAtLeast(1)
+            val thumbH = (scaled.height * thumbScale).toInt().coerceAtLeast(1)
+            val thumbBmp = Bitmap.createScaledBitmap(scaled, thumbW, thumbH, true)
+            val thumbBaos = ByteArrayOutputStream()
+            thumbBmp.compress(Bitmap.CompressFormat.JPEG, 60, thumbBaos)
+            val thumbB64 = Base64.encodeToString(thumbBaos.toByteArray(), Base64.NO_WRAP)
+
+            if (thumbBmp !== scaled) thumbBmp.recycle()
+            if (scaled !== rawBitmap) scaled.recycle()
+            rawBitmap.recycle()
+
+            val tmpFile = File(decryptedMediaCacheDir(), "upload_status_${System.currentTimeMillis()}.jpg")
+            tmpFile.writeBytes(jpegBytes)
+            val rawResp = try {
+                bridge.sendCommand(
+                    "POST_IMAGE_STATUS",
+                    mapOf(
+                        "filePath" to tmpFile.absolutePath,
+                        "jpegThumbBase64" to thumbB64,
+                        "caption" to caption.trim()
+                    )
+                ).getOrThrow()
+            } finally {
+                tmpFile.delete()
+            }
+            val sid = runCatching { JSONObject(rawResp).optString("serverId") }.getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: "status_${System.currentTimeMillis()}"
+            val safe = sid.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+            runCatching { File(decryptedMediaCacheDir(), "status_${safe}.jpg").writeBytes(jpegBytes) }
+            val preview = if (caption.isNotBlank()) "Photo · ${caption.trim()}" else "Photo status"
+            db.statusDao().upsertStatuses(
+                listOf(
+                    StatusEntity(
+                        id = sid,
+                        authorJid = "me",
+                        authorName = "My Status",
+                        previewText = preview,
+                        timestampMs = System.currentTimeMillis(),
+                        isViewed = true,
+                        isMine = true
+                    )
+                )
+            )
+            Unit
+        }
+    }
+
+    suspend fun revokeStatus(statusId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val res = bridge.sendCommand("REVOKE_STATUS", mapOf("targetMsgId" to statusId))
+        res.map {
+            db.statusDao().deleteStatus(statusId)
+            statusImageFile(statusId)?.delete()
+            Unit
+        }
+    }
+
+    suspend fun refreshChannels(): Result<List<ChannelInfo>> = withContext(Dispatchers.IO) {
+        val res = bridge.sendCommand("LIST_CHANNELS")
+        res.map { raw ->
+            val arr = JSONObject(raw).optJSONArray("channels") ?: JSONArray()
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val jid = obj.optString("jid")
+                    if (jid.isBlank()) continue
+                    val subs = if (obj.isNull("subscriberCount")) null else obj.optLong("subscriberCount")
+                    add(
+                        ChannelInfo(
+                            jid = jid,
+                            name = obj.optString("name").ifBlank { jid.substringBefore("@") },
+                            description = obj.optString("description"),
+                            subscriberCount = subs,
+                            muted = obj.optBoolean("muted", false),
+                            pictureUrl = obj.optString("pictureUrl")
+                        )
+                    )
+                }
+            }
+            _channels.value = list
+            list
+        }
+    }
+
+    suspend fun fetchChannelMessages(channelJid: String, count: Int = 25): Result<List<ChannelMessageInfo>> =
+        withContext(Dispatchers.IO) {
+            val res = bridge.sendCommand(
+                "GET_CHANNEL_MESSAGES",
+                mapOf("chatJid" to channelJid, "count" to count)
+            )
+            res.map { raw ->
+                val arr = JSONObject(raw).optJSONArray("messages") ?: JSONArray()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val rxnArr = obj.optJSONArray("reactions") ?: JSONArray()
+                        val rxns = buildList {
+                            for (j in 0 until rxnArr.length()) {
+                                val r = rxnArr.optJSONObject(j) ?: continue
+                                val emoji = r.optString("emoji")
+                                if (emoji.isNotBlank()) {
+                                    add(ChannelReactionInfo(emoji = emoji, count = r.optLong("count", 0L)))
+                                }
+                            }
+                        }
+                        add(
+                            ChannelMessageInfo(
+                                serverId = obj.optLong("serverId", i.toLong()),
+                                text = obj.optString("text").ifBlank { "Channel update" },
+                                timestampMs = obj.optLong("timestampMs", 0L),
+                                viewsCount = obj.optLong("viewsCount", 0L),
+                                reactions = rxns
+                            )
+                        )
+                    }
+                }.sortedByDescending { it.timestampMs }
+            }
+        }
+
+    suspend fun muteChannel(channelJid: String, muted: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        val res = bridge.sendCommand("MUTE_CHANNEL", mapOf("chatJid" to channelJid, "muted" to muted))
+        res.map {
+            _channels.value = _channels.value.map { ch ->
+                if (ch.jid == channelJid) ch.copy(muted = muted) else ch
+            }
+            Unit
+        }
+    }
+
+    suspend fun leaveChannel(channelJid: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val res = bridge.sendCommand("LEAVE_CHANNEL", mapOf("chatJid" to channelJid))
+        res.map {
+            _channels.value = _channels.value.filterNot { it.jid == channelJid }
+            Unit
         }
     }
 
