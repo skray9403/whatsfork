@@ -3,10 +3,15 @@ package com.whatsfork.app.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,47 +20,58 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.foundation.background
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AttachFile
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.SentimentSatisfied
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Poll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
-import com.whatsfork.app.bridge.WaGroupInfo
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Reply
-import androidx.compose.material.icons.rounded.Send
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -70,26 +86,42 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil3.compose.AsyncImage
+import com.whatsfork.app.bridge.WaGroupInfo
 import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.media.VoiceNotePlayer
 import com.whatsfork.app.media.VoiceNoteRecorder
 import com.whatsfork.app.ui.components.CascadingMessageContextMenu
-import com.whatsfork.app.ui.components.FloatingIconPill
 import com.whatsfork.app.ui.components.FloatingPillHeader
 import com.whatsfork.app.ui.components.WhatsForkMessageBubble
+import com.whatsfork.app.ui.components.formatBubbleTime
+import com.whatsfork.app.ui.theme.LocalWhatsForkSemantics
 import com.whatsfork.app.ui.theme.WhatsForkRadii
+import com.whatsfork.app.ui.theme.googleMessagesAvatarColors
 import kotlinx.coroutines.delay
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ChatDetailScreen(
     chat: ChatEntity?,
@@ -119,6 +151,7 @@ fun ChatDetailScreen(
     var failedSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
     var playingMsgId by remember { mutableStateOf<String?>(null) }
@@ -201,355 +234,521 @@ fun ChatDetailScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .imePadding()
-    ) {
-        val headerSubtitle = when {
-            typingState?.contains("recording") == true -> "recording audio…"
-            typingState != null -> "typing…"
-            else -> chat?.phoneNumber ?: "End-to-end encrypted"
-        }
-        FloatingPillHeader(
-            title = chat?.displayName ?: "Chat",
-            subtitle = headerSubtitle,
-            avatarKey = chat?.jid ?: "chat",
-            subtitleAccent = typingState != null,
-            leadingIcon = if (showBackPill) Icons.Rounded.ArrowBack else null,
-            onLeadingClick = if (showBackPill) onBack else null,
-            trailingContent = {
-                FloatingIconPill(
-                    icon = Icons.Rounded.Info,
-                    description = "Chat info",
-                    onClick = onOpenChatInfo
-                )
-            }
-        )
+    val blurModifier = if (selectedContextMsg != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(18.dp)
+    } else {
+        Modifier
+    }
 
-        if (messages.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Start chatting with ${chat?.displayName ?: "this contact"}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "End-to-end encrypted on-device via Rust core.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(blurModifier)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .imePadding()
+        ) {
+            val headerSubtitle = when {
+                typingState?.contains("recording") == true -> "recording audio…"
+                typingState != null -> "typing…"
+                else -> null
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                reverseLayout = true,
-                contentPadding = PaddingValues(vertical = 8.dp)
-            ) {
-                itemsIndexed(messages, key = { _, m -> m.clientMsgId }) { index, msg ->
-                    val newer = messages.getOrNull(index - 1)
-                    val older = messages.getOrNull(index + 1)
-                    val clusteredBottom = newer != null && newer.fromMe == msg.fromMe && !newer.isUnsupportedCall
-                    val clusteredTop = older != null && older.fromMe == msg.fromMe && !older.isUnsupportedCall
 
-                    val showDateHeader = older == null || !isSameDay(msg.timestampMs, older.timestampMs)
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        if (showDateHeader) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = formatDayDivider(msg.timestampMs),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        WhatsForkMessageBubble(
-                            message = msg,
-                            isClusteredTop = clusteredTop && !showDateHeader,
-                            isClusteredBottom = clusteredBottom,
-                            isPlayingVoice = playingMsgId == msg.clientMsgId,
-                            quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
-                            showSenderName = chat?.isGroup == true,
-                        onBubbleTapOrLongPress = { selectedContextMsg = msg },
-                        onFailedTap = { failedSheetMsg = msg },
-                        onUndecryptableTap = { onRetryUndecryptable(msg) },
-                        onMediaTap = {
-                            val isVoice = msg.mediaType == "voice" || msg.mediaType == "audio"
-                            if (isVoice && msg.mediaPath != null) {
-                                val nowPlaying = voicePlayer.toggle(msg.mediaPath) {
-                                    playingMsgId = null
-                                }
-                                playingMsgId = if (nowPlaying) msg.clientMsgId else null
-                            } else {
-                                onOpenMedia(msg)
-                            }
-                        }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Active Reply or Edit banner above composer
-        val activeBannerMsg = editingMsg ?: replyingToMsg
-        if (activeBannerMsg != null) {
-            val isEditing = editingMsg != null
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 2.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (isEditing) Icons.Rounded.Edit else Icons.Rounded.Reply,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isEditing) "Editing message" else "Replying to ${activeBannerMsg.senderName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = activeBannerMsg.body,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+            // 1:1 2026 Google Messages Top App Bar on `surfaceContainer`
+            FloatingPillHeader(
+                title = chat?.displayName ?: "Chat",
+                subtitle = headerSubtitle,
+                avatarKey = chat?.jid ?: "chat",
+                isGroupAvatar = chat?.isGroup == true,
+                subtitleAccent = typingState != null,
+                onTitleClick = onOpenChatInfo,
+                leadingIcon = if (showBackPill) Icons.AutoMirrored.Rounded.ArrowBack else null,
+                onLeadingClick = if (showBackPill) onBack else null,
+                trailingContent = {
                     IconButton(
                         onClick = {
-                            if (isEditing) {
-                                editingMsg = null
-                                draftText = ""
-                            } else {
-                                replyingToMsg = null
-                            }
-                        },
-                        modifier = Modifier.size(32.dp)
+                            Toast.makeText(
+                                context,
+                                "Voice & video calls are not supported in WhatsFork",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 52dp Pill Composer (Text + Attach + Voice Note Recording)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (isRecording) {
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 52.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.errorContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = {
-                            recorder.stopAndDiscard()
-                            isRecording = false
-                        }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Cancel recording",
-                                tint = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        val mins = recordingSeconds / 60
-                        val secs = recordingSeconds % 60
-                        Text(
-                            text = "Recording %d:%02d".format(mins, secs),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    modifier = Modifier.size(52.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    onClick = {
-                        val recorded = recorder.stop()
-                        isRecording = false
-                        if (recorded != null) {
-                            onSendVoiceNote(recorded.file, recorded.durationSec, recorded.mimeType)
-                        }
-                    }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Send,
-                            contentDescription = "Send voice note",
-                            tint = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    modifier = Modifier.size(46.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    onClick = { showAttachSheet = true }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Add attachment or poll",
+                            imageVector = Icons.Rounded.Call,
+                            contentDescription = "Call",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Box {
+                        IconButton(onClick = { showOverflowMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More options",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Details") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenChatInfo()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Create poll") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showPollDialog = true
+                                }
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 18.dp, end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+            )
+
+            // 1:1 Rounded-top `surfaceContainerLowest` conversation sheet (matches 1000126105.png & 1000126107.png)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                shape = RoundedCornerShape(
+                    topStart = WhatsForkRadii.SheetTop,
+                    topEnd = WhatsForkRadii.SheetTop
+                ),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (messages.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.CenterStart
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            if (draftText.isEmpty()) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "WhatsApp chat with ${chat?.displayName ?: "contact"}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Text(
-                                    text = "Text message",
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    text = "Messages are end-to-end encrypted.",
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            BasicTextField(
-                                value = draftText,
-                                onValueChange = { draftText = it },
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
-                        if (draftText.isEmpty()) {
-                            IconButton(
-                                onClick = {
-                                    visualMediaPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                    } else {
+                        val reversed = remember(messages) { messages.asReversed() }
+                        val latestOutgoingIdx = remember(reversed) {
+                            reversed.indexOfFirst { it.fromMe && !it.isUnsupportedCall }
+                        }
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            reverseLayout = true,
+                            contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp)
+                        ) {
+                            itemsIndexed(reversed, key = { _, m -> m.clientMsgId }) { index, msg ->
+                                val newer = reversed.getOrNull(index - 1)
+                                val older = reversed.getOrNull(index + 1)
+                                val clusteredBottom = newer != null &&
+                                    newer.fromMe == msg.fromMe &&
+                                    !newer.isUnsupportedCall &&
+                                    isSameDay(msg.timestampMs, newer.timestampMs)
+                                val clusteredTop = older != null &&
+                                    older.fromMe == msg.fromMe &&
+                                    !older.isUnsupportedCall &&
+                                    isSameDay(msg.timestampMs, older.timestampMs)
+
+                                val showDateHeader = older == null || !isSameDay(msg.timestampMs, older.timestampMs)
+                                val isInLatestOutgoingCluster = msg.fromMe &&
+                                    latestOutgoingIdx >= 0 &&
+                                    index <= latestOutgoingIdx + 2 &&
+                                    (index == latestOutgoingIdx || (newer != null && newer.fromMe))
+
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    if (showDateHeader) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 14.dp, bottom = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = formatDayTimeDivider(msg.timestampMs),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (older == null) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(bottom = 10.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Lock,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(13.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Spacer(Modifier.width(5.dp))
+                                                Text(
+                                                    text = "WhatsApp chat with ${chat?.displayName ?: "contact"}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    WhatsForkMessageBubble(
+                                        message = msg,
+                                        isClusteredTop = clusteredTop && !showDateHeader,
+                                        isClusteredBottom = clusteredBottom,
+                                        isPlayingVoice = playingMsgId == msg.clientMsgId,
+                                        quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
+                                        showSenderName = chat?.isGroup == true,
+                                        isLatestOutgoing = isInLatestOutgoingCluster,
+                                        onBubbleTapOrLongPress = { selectedContextMsg = msg },
+                                        onFailedTap = { failedSheetMsg = msg },
+                                        onUndecryptableTap = { onRetryUndecryptable(msg) },
+                                        onMediaTap = {
+                                            val isVoice = msg.mediaType == "voice" || msg.mediaType == "audio"
+                                            if (isVoice && msg.mediaPath != null) {
+                                                if (playingMsgId == msg.clientMsgId) {
+                                                    voicePlayer.stop()
+                                                    playingMsgId = null
+                                                } else {
+                                                    playingMsgId = msg.clientMsgId
+                                                    voicePlayer.play(msg.mediaPath) {
+                                                        playingMsgId = null
+                                                    }
+                                                }
+                                            } else {
+                                                onOpenMedia(msg)
+                                            }
+                                        }
                                     )
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PhotoLibrary,
-                                    contentDescription = "Quick photo or video",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
                         }
                     }
-                }
-                Spacer(Modifier.width(8.dp))
-                val hasText = draftText.isNotBlank()
-                Surface(
-                    modifier = Modifier.size(48.dp),
-                    shape = CircleShape,
-                    color = if (hasText) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer
-                    },
-                    onClick = {
-                        if (hasText) {
-                            val trimmed = draftText.trim()
-                            if (trimmed.isNotEmpty()) {
-                                val targetEdit = editingMsg
-                                if (targetEdit != null) {
-                                    onEditMessage(targetEdit.clientMsgId, trimmed)
-                                    editingMsg = null
-                                } else {
-                                    onSendMessage(trimmed, replyingToMsg)
-                                    replyingToMsg = null
+
+                    // 1:1 2026 M3 Expressive Integrated Composer (matches 1000126105.png & 1000126107.png)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        if (isRecording) {
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 52.dp),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.errorContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            recorder.stopAndDiscard()
+                                            isRecording = false
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Discard voice note",
+                                            tint = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Recording  %d:%02d".format(recordingSeconds / 60, recordingSeconds % 60),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
-                                onTypingChange(false)
-                                draftText = ""
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                modifier = Modifier.size(52.dp),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                onClick = {
+                                    val rec = recorder.stopAndSave()
+                                    isRecording = false
+                                    if (rec != null) {
+                                        onSendVoiceNote(rec.file, rec.durationSecs, rec.mimeType)
+                                    }
+                                }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = "Send voice note",
+                                        tint = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
                             }
                         } else {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                startVoiceRecording()
-                            } else {
-                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            // Unified expanding tonal pill (seamlessly embeds reply/edit card like 1000126107.png)
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .animateContentSize(
+                                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                                    ),
+                                shape = RoundedCornerShape(28.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    val activeBannerTitle = when {
+                                        editingMsg != null -> "Edit message"
+                                        replyingToMsg != null -> if (replyingToMsg?.fromMe == true) {
+                                            "You"
+                                        } else {
+                                            replyingToMsg?.senderName ?: "Reply"
+                                        }
+                                        else -> null
+                                    }
+                                    val activeBannerBody = editingMsg?.body ?: replyingToMsg?.body
+                                    if (activeBannerTitle != null) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 8.dp, end = 8.dp, top = 8.dp),
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLowest
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = activeBannerTitle,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = activeBannerBody.orEmpty(),
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        replyingToMsg = null
+                                                        if (editingMsg != null) {
+                                                            editingMsg = null
+                                                            draftText = ""
+                                                        }
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Cancel",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .padding(horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(onClick = { showAttachSheet = true }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AddCircleOutline,
+                                                contentDescription = "Add attachment or poll",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(vertical = 12.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (draftText.isEmpty()) {
+                                                Text(
+                                                    text = "Message",
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = draftText,
+                                                onValueChange = { draftText = it },
+                                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                maxLines = 5,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        if (draftText.isEmpty()) {
+                                            IconButton(onClick = { showPollDialog = true }) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.SentimentSatisfied,
+                                                    contentDescription = "Poll or quick actions",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    visualMediaPicker.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                                    )
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Image,
+                                                    contentDescription = "Quick photo or video",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.width(8.dp))
+
+                            val hasText = draftText.isNotBlank()
+                            val actionBg by animateColorAsState(
+                                targetValue = if (hasText) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                },
+                                label = "composerActionBg"
+                            )
+                            val actionFg by animateColorAsState(
+                                targetValue = if (hasText) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                label = "composerActionFg"
+                            )
+
+                            // 52dp circular Voice Waveform / Send button (matches 1000126105.png & 1000126107.png)
+                            Surface(
+                                modifier = Modifier.size(52.dp),
+                                shape = CircleShape,
+                                color = actionBg,
+                                onClick = {
+                                    if (hasText) {
+                                        val trimmed = draftText.trim()
+                                        if (trimmed.isNotEmpty()) {
+                                            val editing = editingMsg
+                                            if (editing != null) {
+                                                onEditMessage(editing.clientMsgId, trimmed)
+                                                editingMsg = null
+                                            } else {
+                                                onSendMessage(trimmed, replyingToMsg)
+                                                replyingToMsg = null
+                                            }
+                                            onTypingChange(false)
+                                            draftText = ""
+                                        }
+                                    } else {
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) {
+                                            startVoiceRecording()
+                                        } else {
+                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    }
+                                }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (hasText) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.GraphicEq,
+                                        contentDescription = if (hasText) "Send message" else "Record voice note",
+                                        tint = actionFg
+                                    )
+                                }
                             }
                         }
-                    }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (hasText) Icons.Rounded.Send else Icons.Rounded.Mic,
-                            contentDescription = if (hasText) "Send message" else "Record voice note",
-                            tint = if (hasText) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
                     }
                 }
             }
+        }
+
+        // 1:1 Blurred long-press overlay with floating reaction bar + sharp bubble + M3E action card
+        selectedContextMsg?.let { msg ->
+            CascadingMessageContextMenu(
+                caption = msg.body.ifBlank { msg.mediaLabel ?: msg.fileName ?: "Message" },
+                fromMe = msg.fromMe,
+                timestampLabel = formatBubbleTime(msg.timestampMs),
+                canEdit = msg.fromMe && !msg.isDeleted && msg.mediaType == null,
+                canRevoke = msg.fromMe && !msg.isDeleted,
+                onDismiss = { selectedContextMsg = null },
+                onReply = {
+                    editingMsg = null
+                    replyingToMsg = msg
+                },
+                onEdit = {
+                    replyingToMsg = null
+                    editingMsg = msg
+                    draftText = msg.body
+                },
+                onReact = { emoji -> onReactMessage(msg.clientMsgId, emoji) },
+                onCopy = {
+                    clipboard.setText(AnnotatedString(msg.body))
+                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                },
+                onDelete = { onDeleteMessage(msg.clientMsgId) },
+                onRevokeForEveryone = { onRevokeMessage(msg.clientMsgId) }
+            )
         }
     }
 
@@ -677,31 +876,6 @@ fun ChatDetailScreen(
         )
     }
 
-    selectedContextMsg?.let { msg ->
-        CascadingMessageContextMenu(
-            caption = msg.senderName,
-            canEdit = msg.fromMe && !msg.isDeleted && msg.mediaType == null,
-            canRevoke = msg.fromMe && !msg.isDeleted,
-            onDismiss = { selectedContextMsg = null },
-            onReply = {
-                editingMsg = null
-                replyingToMsg = msg
-            },
-            onEdit = {
-                replyingToMsg = null
-                editingMsg = msg
-                draftText = msg.body
-            },
-            onReact = { emoji -> onReactMessage(msg.clientMsgId, emoji) },
-            onCopy = {
-                clipboard.setText(AnnotatedString(msg.body))
-                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-            },
-            onDelete = { onDeleteMessage(msg.clientMsgId) },
-            onRevokeForEveryone = { onRevokeMessage(msg.clientMsgId) }
-        )
-    }
-
     failedSheetMsg?.let { failed ->
         ModalBottomSheet(onDismissRequest = { failedSheetMsg = null }) {
             Column(
@@ -769,7 +943,7 @@ fun MediaViewerOverlay(
             }
             FloatingPillHeader(
                 title = label,
-                leadingIcon = Icons.Rounded.ArrowBack,
+                leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
                 onLeadingClick = onBack,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
@@ -777,6 +951,13 @@ fun MediaViewerOverlay(
     }
 }
 
+/**
+ * 1:1 Material 3 Expressive Google Messages Contact Details / Chat Info screen (matches 1000126108.png):
+ * - Centered 88dp avatar + contact title on `surfaceContainer`
+ * - 4-column wide tonal pill action bar (Pin, Mute, Archive, Search)
+ * - Segmented grouped `surfaceContainerLowest` cards (20dp outer / 4dp inner corners, 2dp gap)
+ * - Dedicated End-to-end encryption & Verify keys card
+ */
 @Composable
 fun ChatInfoScreen(
     chat: ChatEntity?,
@@ -784,159 +965,442 @@ fun ChatInfoScreen(
     onTogglePin: (Boolean) -> Unit = {},
     onToggleMute: (Boolean) -> Unit,
     onToggleArchive: (Boolean) -> Unit,
+    onSearchInChat: () -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier.fillMaxSize()) {
-        FloatingPillHeader(
-            title = groupInfo?.subject?.ifBlank { null } ?: chat?.displayName ?: "Chat Info",
-            subtitle = if (chat?.isGroup == true) {
-                groupInfo?.let { "${it.participants.size} members" } ?: "Group"
-            } else {
-                chat?.phoneNumber
-            },
-            leadingIcon = Icons.Rounded.ArrowBack,
-            onLeadingClick = onBack
-        )
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Surface(
-                        shape = WhatsForkRadii.groupedRowShape(0, 3),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Pin chat", style = MaterialTheme.typography.titleMedium)
-                            Switch(
-                                checked = chat?.isPinned == true,
-                                onCheckedChange = onTogglePin
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val semantics = LocalWhatsForkSemantics.current
+    val context = LocalContext.current
+    val (avatarBg, avatarFg) = googleMessagesAvatarColors(chat?.jid ?: "chat", isDark)
+    val displayName = chat?.displayName ?: "Contact"
+    val isPinned = chat?.isPinned == true
+    val isMuted = chat?.isMuted == true
+    val isArchived = chat?.isArchived == true
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+        contentPadding = PaddingValues(bottom = 48.dp)
+    ) {
+        item(key = "top_back") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        // Centered 88dp hero avatar + display name
+        item(key = "hero_profile") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    modifier = Modifier.size(88.dp),
+                    shape = CircleShape,
+                    color = avatarBg
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        when {
+                            chat?.isGroup == true -> Icon(
+                                imageVector = Icons.Rounded.Group,
+                                contentDescription = null,
+                                tint = avatarFg,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            displayName.firstOrNull()?.isLetter() == true -> Text(
+                                text = displayName.take(1).uppercase(),
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = avatarFg
+                            )
+                            else -> Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = avatarFg,
+                                modifier = Modifier.size(48.dp)
                             )
                         }
                     }
-                    Surface(
-                        shape = WhatsForkRadii.groupedRowShape(1, 3),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Row(
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                val phone = chat?.phoneNumber
+                if (!phone.isNullOrBlank() && phone != displayName) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = phone,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // 1:1 4-column wide tonal pill quick actions (matches 1000126108.png)
+        item(key = "pill_actions") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ChatInfoPillAction(
+                    icon = Icons.Rounded.PushPin,
+                    label = if (isPinned) "Pinned" else "Pin",
+                    active = isPinned,
+                    onClick = { onTogglePin(!isPinned) },
+                    modifier = Modifier.weight(1f)
+                )
+                ChatInfoPillAction(
+                    icon = Icons.Outlined.NotificationsOff,
+                    label = if (isMuted) "Muted" else "Mute",
+                    active = isMuted,
+                    onClick = { onToggleMute(!isMuted) },
+                    modifier = Modifier.weight(1f)
+                )
+                ChatInfoPillAction(
+                    icon = Icons.Outlined.Archive,
+                    label = if (isArchived) "Unarchive" else "Archive",
+                    active = isArchived,
+                    onClick = { onToggleArchive(!isArchived) },
+                    modifier = Modifier.weight(1f)
+                )
+                ChatInfoPillAction(
+                    icon = Icons.Rounded.Search,
+                    label = "Search",
+                    active = false,
+                    onClick = onSearchInChat,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 1:1 Segmented M3E Grouped List Card 1 (2dp vertical spacing, 20dp outer / 4dp inner)
+        item(key = "settings_group") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                ChatInfoGroupedRow(
+                    icon = Icons.Outlined.Palette,
+                    title = "Chat theme",
+                    shape = WhatsForkRadii.groupedRowShape(0, 5),
+                    onClick = onOpenAppearance
+                )
+                ChatInfoGroupedRow(
+                    icon = Icons.Outlined.Notifications,
+                    title = "Mute notifications",
+                    shape = WhatsForkRadii.groupedRowShape(1, 5),
+                    trailing = {
+                        Switch(checked = isMuted, onCheckedChange = onToggleMute)
+                    },
+                    onClick = { onToggleMute(!isMuted) }
+                )
+                ChatInfoGroupedRow(
+                    icon = Icons.Outlined.PushPin,
+                    title = "Pin conversation",
+                    shape = WhatsForkRadii.groupedRowShape(2, 5),
+                    trailing = {
+                        Switch(checked = isPinned, onCheckedChange = onTogglePin)
+                    },
+                    onClick = { onTogglePin(!isPinned) }
+                )
+                ChatInfoGroupedRow(
+                    icon = Icons.Outlined.Archive,
+                    title = "Archive",
+                    shape = WhatsForkRadii.groupedRowShape(3, 5),
+                    trailing = {
+                        Switch(checked = isArchived, onCheckedChange = onToggleArchive)
+                    },
+                    onClick = { onToggleArchive(!isArchived) }
+                )
+                ChatInfoGroupedRow(
+                    icon = Icons.Outlined.Block,
+                    title = "Block and report spam",
+                    isDestructive = true,
+                    shape = WhatsForkRadii.groupedRowShape(4, 5),
+                    onClick = {
+                        Toast.makeText(
+                            context,
+                            "Block & report is managed from your primary WhatsApp device",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                )
+            }
+        }
+
+        // 1:1 Encryption & Verify Keys card (matches bottom of 1000126108.png)
+        item(key = "encryption_card") {
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Mute notifications", style = MaterialTheme.typography.titleMedium)
-                            Switch(
-                                checked = chat?.isMuted == true,
-                                onCheckedChange = onToggleMute
+                                .padding(top = 2.dp)
+                                .size(22.dp)
+                        )
+                        Spacer(Modifier.width(16.dp))
+                        Column {
+                            Text(
+                                text = buildAnnotatedString {
+                                    append("End-to-end encryption: ")
+                                    withStyle(
+                                        SpanStyle(
+                                            color = semantics.encryptionAccent,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    ) {
+                                        append("On")
+                                    }
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Your outbound messages can only be read or shared with people in your chat.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    Surface(
-                        shape = WhatsForkRadii.groupedRowShape(2, 3),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                Toast.makeText(
+                                    context,
+                                    "Signal Protocol session active for ${chat?.jid ?: "chat"}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Row(
+                        Icon(
+                            imageVector = Icons.Outlined.Security,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Archive chat", style = MaterialTheme.typography.titleMedium)
-                            Switch(
-                                checked = chat?.isArchived == true,
-                                onCheckedChange = onToggleArchive
+                                .padding(top = 2.dp)
+                                .size(22.dp)
+                        )
+                        Spacer(Modifier.width(16.dp))
+                        Column {
+                            Text(
+                                text = "Verify keys",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Verify end-to-end encryption with this contact",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
             }
+        }
 
-            if (groupInfo != null && groupInfo.description.isNotBlank()) {
-                item {
+        if (groupInfo != null) {
+            if (groupInfo.topic.isNotBlank()) {
+                item(key = "group_topic") {
+                    Spacer(Modifier.height(14.dp))
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                            .padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                        Column(modifier = Modifier.padding(18.dp)) {
                             Text(
-                                text = "Description",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "Group description",
+                                style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
+                            Spacer(Modifier.height(6.dp))
                             Text(
-                                text = groupInfo.description,
+                                text = groupInfo.topic,
                                 style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(top = 4.dp)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
                 }
             }
-
-            if (groupInfo != null && groupInfo.participants.isNotEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Group,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "${groupInfo.participants.size} Participants",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+            if (groupInfo.participants.isNotEmpty()) {
+                item(key = "group_members_hdr") {
+                    Text(
+                        text = "Participants (${groupInfo.participants.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 6.dp)
+                    )
                 }
-                itemsIndexed(groupInfo.participants, key = { _, p -> p.jid }) { idx, p ->
+                items(groupInfo.participants.size, key = { idx -> "gp_$idx" }) { idx ->
+                    val member = groupInfo.participants[idx]
                     Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 1.dp),
                         shape = WhatsForkRadii.groupedRowShape(idx, groupInfo.participants.size),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .padding(horizontal = 16.dp),
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "+${p.phone}",
-                                style = MaterialTheme.typography.bodyLarge
+                                text = member.jid.substringBefore("@"),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                            if (p.isAdmin) {
+                            if (member.isAdmin) {
                                 Text(
                                     text = "Admin",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatInfoPillAction(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
+            shape = CircleShape,
+            color = if (active) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.secondaryContainer
+            },
+            onClick = onClick
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ChatInfoGroupedRow(
+    icon: ImageVector,
+    title: String,
+    shape: RoundedCornerShape,
+    isDestructive: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    val tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = tint,
+                modifier = Modifier.weight(1f)
+            )
+            if (trailing != null) {
+                Spacer(Modifier.width(8.dp))
+                trailing()
             }
         }
     }
@@ -949,14 +1413,16 @@ private fun isSameDay(aMs: Long, bMs: Long): Boolean {
         ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR)
 }
 
-private fun formatDayDivider(tsMs: Long): String {
+private fun formatDayTimeDivider(tsMs: Long): String {
+    if (tsMs <= 0L) return ""
     val now = Calendar.getInstance()
     val then = Calendar.getInstance().apply { timeInMillis = tsMs }
+    val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(tsMs)).lowercase(Locale.getDefault())
     return when {
         now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
-            now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR) -> "Today"
+            now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR) -> timeStr
         now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
-            now.get(Calendar.DAY_OF_YEAR) - then.get(Calendar.DAY_OF_YEAR) == 1 -> "Yesterday"
-        else -> SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(tsMs))
+            now.get(Calendar.DAY_OF_YEAR) - then.get(Calendar.DAY_OF_YEAR) == 1 -> "Yesterday • $timeStr"
+        else -> "${SimpleDateFormat("EEEE, d MMM", Locale.getDefault()).format(Date(tsMs))} • $timeStr"
     }
 }

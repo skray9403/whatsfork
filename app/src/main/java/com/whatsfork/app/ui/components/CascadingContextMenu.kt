@@ -4,55 +4,69 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteForever
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Reply
+import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.outlined.AddReaction
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.whatsfork.app.ui.theme.LocalReducedMotion
 import com.whatsfork.app.ui.theme.WhatsForkRadii
 import kotlinx.coroutines.delay
 
-private val GoogleMessagesQuickReactions = listOf("👍", "❤️", "😂", "😮", "😢", "🙏", "🔥")
+private val GoogleMessagesPrimaryReactions = listOf("👍", "❤️", "😂", "😮", "😢", "😡")
+private val GoogleMessagesMoreReactions = listOf("🙏", "🔥", "🎉", "💯", "👏", "🤔")
 
 /**
- * 1:1 Google Messages reaction pill + tonal message action card with Material 3 Expressive
- * spring pop-in animation and staggered emoji entrance.
+ * 1:1 Material 3 Expressive Google Messages long-press overlay:
+ * - Floating reaction pill directly above the sharp highlighted message bubble
+ * - Floating elevated M3E action card directly below (aligned to message side)
+ * - Pairs with Modifier.blur(18.dp) on the underlying chat surface (API 31+)
  */
 @Composable
 fun CascadingMessageContextMenu(
     caption: String,
+    fromMe: Boolean = true,
+    timestampLabel: String = "",
     canEdit: Boolean = false,
     canRevoke: Boolean = false,
     onDismiss: () -> Unit,
@@ -65,8 +79,11 @@ fun CascadingMessageContextMenu(
 ) {
     val reducedMotion = LocalReducedMotion.current
     val haptic = LocalHapticFeedback.current
-    val pillScale = remember { Animatable(if (reducedMotion) 1f else 0.82f) }
-    val cardAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    var showMoreEmojis by remember { mutableStateOf(false) }
+    var showInfoRow by remember { mutableStateOf(false) }
+
+    val pillScale = remember { Animatable(if (reducedMotion) 1f else 0.84f) }
+    val overlayAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
 
     LaunchedEffect(Unit) {
         if (!reducedMotion) {
@@ -81,41 +98,59 @@ fun CascadingMessageContextMenu(
     }
     LaunchedEffect(Unit) {
         if (!reducedMotion) {
-            cardAlpha.animateTo(1f, animationSpec = tween(durationMillis = 160))
+            overlayAlpha.animateTo(1f, animationSpec = tween(durationMillis = 150))
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    val activeEmojis = if (showMoreEmojis) GoogleMessagesMoreReactions else GoogleMessagesPrimaryReactions
+    val bubbleAlignment = if (fromMe) Alignment.End else Alignment.Start
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.28f * overlayAlpha.value))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
         Column(
-            modifier = Modifier.width(304.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+            horizontalAlignment = bubbleAlignment
         ) {
-            // 1:1 Google Messages floating quick-reaction pill
+            // 1. Floating reaction bar (1:1 Google Messages white/surfaceContainerLowest pill)
             Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
                     .graphicsLayer {
                         scaleX = pillScale.value
                         scaleY = pillScale.value
-                        alpha = cardAlpha.value
+                        alpha = overlayAlpha.value
                     },
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 10.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shadowElevation = 8.dp
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    GoogleMessagesQuickReactions.forEachIndexed { idx, emoji ->
-                        val emojiScale = remember { Animatable(if (reducedMotion) 1f else 0.55f) }
-                        LaunchedEffect(Unit) {
+                    activeEmojis.forEachIndexed { idx, emoji ->
+                        val emojiScale = remember(showMoreEmojis) {
+                            Animatable(if (reducedMotion) 1f else 0.55f)
+                        }
+                        LaunchedEffect(showMoreEmojis) {
                             if (!reducedMotion) {
-                                delay(idx * 24L)
+                                delay(idx * 20L)
                                 emojiScale.animateTo(
                                     targetValue = 1f,
                                     animationSpec = spring(
@@ -145,44 +180,91 @@ fun CascadingMessageContextMenu(
                             )
                         }
                     }
+
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showMoreEmojis = !showMoreEmojis
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddReaction,
+                            contentDescription = "More reactions",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
 
             Spacer(Modifier.height(10.dp))
 
-            // Material 3 tonal action sheet card
+            // 2. Highlighted sharp message bubble preview (matches 1000126106.png)
             Surface(
                 modifier = Modifier
-                    .width(252.dp)
+                    .widthIn(min = 64.dp, max = 304.dp)
+                    .graphicsLayer { alpha = overlayAlpha.value },
+                shape = RoundedCornerShape(WhatsForkRadii.BubbleOuter),
+                color = if (fromMe) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                contentColor = if (fromMe) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                shadowElevation = 4.dp
+            ) {
+                Text(
+                    text = caption.ifBlank { "Message" },
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // 3. Floating Material 3 Expressive action card directly beneath bubble
+            Surface(
+                modifier = Modifier
+                    .width(224.dp)
                     .graphicsLayer {
-                        alpha = cardAlpha.value
-                        scaleX = 0.94f + 0.06f * cardAlpha.value
-                        scaleY = 0.94f + 0.06f * cardAlpha.value
+                        alpha = overlayAlpha.value
+                        scaleX = 0.94f + 0.06f * overlayAlpha.value
+                        scaleY = 0.94f + 0.06f * overlayAlpha.value
                     },
                 shape = RoundedCornerShape(WhatsForkRadii.ContextMenu),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shadowElevation = 8.dp
             ) {
                 Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                    Text(
-                        text = caption,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                    )
                     ContextMenuRow(
-                        icon = Icons.Rounded.Reply,
+                        icon = Icons.AutoMirrored.Rounded.Reply,
                         label = "Reply",
                         onClick = {
                             onReply()
                             onDismiss()
                         }
                     )
+                    ContextMenuRow(
+                        icon = Icons.Outlined.ContentCopy,
+                        label = "Copy",
+                        onClick = {
+                            onCopy()
+                            onDismiss()
+                        }
+                    )
                     if (canEdit) {
                         ContextMenuRow(
-                            icon = Icons.Rounded.Edit,
-                            label = "Edit message",
+                            icon = Icons.Outlined.Edit,
+                            label = "Edit",
                             onClick = {
                                 onEdit()
                                 onDismiss()
@@ -190,17 +272,8 @@ fun CascadingMessageContextMenu(
                         )
                     }
                     ContextMenuRow(
-                        icon = Icons.Rounded.ContentCopy,
-                        label = "Copy text",
-                        onClick = {
-                            onCopy()
-                            onDismiss()
-                        }
-                    )
-                    ContextMenuRow(
-                        icon = Icons.Rounded.DeleteOutline,
-                        label = "Delete for me",
-                        isDestructive = true,
+                        icon = Icons.Outlined.Delete,
+                        label = "Delete",
                         onClick = {
                             onDelete()
                             onDismiss()
@@ -208,7 +281,7 @@ fun CascadingMessageContextMenu(
                     )
                     if (canRevoke) {
                         ContextMenuRow(
-                            icon = Icons.Rounded.DeleteForever,
+                            icon = Icons.Outlined.DeleteForever,
                             label = "Delete for everyone",
                             isDestructive = true,
                             onClick = {
@@ -217,6 +290,11 @@ fun CascadingMessageContextMenu(
                             }
                         )
                     }
+                    ContextMenuRow(
+                        icon = Icons.Outlined.Info,
+                        label = if (showInfoRow && timestampLabel.isNotBlank()) timestampLabel else "Info",
+                        onClick = { showInfoRow = !showInfoRow }
+                    )
                 }
             }
         }
@@ -236,20 +314,22 @@ private fun ContextMenuRow(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(21.dp),
             tint = tint
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(16.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.bodyLarge,
             color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
     }

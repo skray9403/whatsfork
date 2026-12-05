@@ -287,6 +287,15 @@ fun WhatsForkApp(
                                                 onArchivedClick = { backStack.add(AppRoute.Archived) },
                                                 onDiagnosticsClick = {
                                                     backStack.add(AppRoute.SettingsSub(SettingsSubRoute.CONNECTION))
+                                                },
+                                                onStartChatClick = { backStack.add(AppRoute.ContactPicker) },
+                                                onStatusClick = {
+                                                    activeTab = RootTab.STATUS
+                                                    backStack.add(AppRoute.Status)
+                                                },
+                                                onSettingsClick = {
+                                                    activeTab = RootTab.SETTINGS
+                                                    backStack.add(AppRoute.Settings)
                                                 }
                                             )
                                         }
@@ -431,6 +440,8 @@ fun WhatsForkApp(
                                     onTogglePin = { p -> scope.launch { app.syncRepository.setChatPinned(route.chatJid, p) } },
                                     onToggleMute = { m -> scope.launch { app.syncRepository.setChatMuted(route.chatJid, m) } },
                                     onToggleArchive = { a -> scope.launch { app.syncRepository.setChatArchived(route.chatJid, a) } },
+                                    onSearchInChat = { backStack.add(AppRoute.Search) },
+                                    onOpenAppearance = { backStack.add(AppRoute.SettingsSub(SettingsSubRoute.APPEARANCE)) },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                             }
@@ -533,8 +544,7 @@ fun WhatsForkApp(
 
                         }
 
-                        val showDock = currentRoute is AppRoute.Chats ||
-                            currentRoute is AppRoute.Status ||
+                        val showDock = currentRoute is AppRoute.Status ||
                             currentRoute is AppRoute.Settings ||
                             currentRoute is AppRoute.SettingsSub
 

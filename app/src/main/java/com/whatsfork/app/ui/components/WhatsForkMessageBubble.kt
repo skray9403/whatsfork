@@ -17,16 +17,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.rounded.AccessTime
-import androidx.compose.material.icons.rounded.CallMissed
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LockClock
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhoneMissed
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,10 +39,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -71,10 +71,10 @@ fun WhatsForkMessageBubble(
     isPlayingVoice: Boolean = false,
     quotedMessage: MessageEntity? = null,
     showSenderName: Boolean = false,
+    isLatestOutgoing: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val semantics = LocalWhatsForkSemantics.current
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val haptic = LocalHapticFeedback.current
     val hasMedia = message.mediaLabel != null || message.mediaType != null
     val effectiveLabel = message.mediaLabel ?: message.fileName ?: message.mediaType?.replaceFirstChar { it.uppercase() }
@@ -92,18 +92,18 @@ fun WhatsForkMessageBubble(
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.CallMissed,
+                        imageVector = Icons.Rounded.PhoneMissed,
                         contentDescription = null,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Voice/video call — not supported in WhatsFork",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = message.body.ifBlank { "Missed call (calls are not supported in WhatsFork)" },
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -112,7 +112,7 @@ fun WhatsForkMessageBubble(
         return
     }
 
-    // 1:1 Google Messages asymmetric clustered bubble corners (20dp outer, 4dp inner)
+    // 1:1 2026 Material 3 Expressive Google Messages clustered corners (22dp outer, 4dp inner)
     val bubbleShape = RoundedCornerShape(
         topStart = if (!message.fromMe && isClusteredTop) WhatsForkRadii.BubbleInner else WhatsForkRadii.BubbleOuter,
         topEnd = if (message.fromMe && isClusteredTop) WhatsForkRadii.BubbleInner else WhatsForkRadii.BubbleOuter,
@@ -120,17 +120,16 @@ fun WhatsForkMessageBubble(
         bottomEnd = if (message.fromMe && isClusteredBottom) WhatsForkRadii.BubbleInner else WhatsForkRadii.BubbleOuter
     )
 
-    // Google Messages Light: solid primary outgoing + tonal surfaceContainerHigh incoming
-    // Google Messages Dark: primaryContainer outgoing + tonal surfaceContainerHigh incoming
+    // Latest outgoing cluster uses rich `primary` (like 1000126107.png); earlier outgoing uses soft `primaryContainer`
     val containerColor = when {
         message.isUndecryptable -> MaterialTheme.colorScheme.surfaceContainer
-        message.fromMe && !isDark -> MaterialTheme.colorScheme.primary
+        message.fromMe && isLatestOutgoing -> MaterialTheme.colorScheme.primary
         message.fromMe -> MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val contentColor = when {
         message.isUndecryptable -> MaterialTheme.colorScheme.onSurfaceVariant
-        message.fromMe && !isDark -> MaterialTheme.colorScheme.onPrimary
+        message.fromMe && isLatestOutgoing -> MaterialTheme.colorScheme.onPrimary
         message.fromMe -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -139,10 +138,10 @@ fun WhatsForkMessageBubble(
         modifier = modifier
             .fillMaxWidth()
             .padding(
-                start = if (message.fromMe) 52.dp else 14.dp,
-                end = if (message.fromMe) 14.dp else 52.dp,
-                top = if (isClusteredTop) 1.dp else 4.dp,
-                bottom = if (message.reactionSummary.isNotBlank()) 6.dp else if (isClusteredBottom) 1.dp else 4.dp
+                start = if (message.fromMe) 56.dp else 14.dp,
+                end = if (message.fromMe) 14.dp else 56.dp,
+                top = if (isClusteredTop) 1.5.dp else 6.dp,
+                bottom = if (message.reactionSummary.isNotBlank()) 6.dp else if (isClusteredBottom) 1.5.dp else 4.dp
             ),
         horizontalAlignment = if (message.fromMe) Alignment.End else Alignment.Start
     ) {
@@ -152,19 +151,19 @@ fun WhatsForkMessageBubble(
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 12.dp, bottom = 2.dp)
+                modifier = Modifier.padding(start = 14.dp, bottom = 3.dp)
             )
         }
 
         Surface(
             modifier = Modifier
-                .widthIn(min = 64.dp, max = 304.dp)
-                .heightIn(min = 42.dp)
+                .widthIn(min = 48.dp, max = 304.dp)
+                .heightIn(min = 40.dp)
                 .combinedClickable(
                     onClick = {
                         when {
-                            message.outboxStatus == OutboxStatus.FAILED -> onFailedTap()
                             message.isUndecryptable -> onUndecryptableTap()
+                            message.outboxStatus == OutboxStatus.FAILED -> onFailedTap()
                             hasMedia -> onMediaTap()
                             else -> onBubbleTapOrLongPress()
                         }
@@ -178,14 +177,14 @@ fun WhatsForkMessageBubble(
             color = containerColor,
             contentColor = contentColor
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 if (message.replyToMsgId != null) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 6.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        color = contentColor.copy(alpha = 0.10f)
+                        shape = RoundedCornerShape(14.dp),
+                        color = contentColor.copy(alpha = 0.12f)
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                             Text(
@@ -199,7 +198,7 @@ fun WhatsForkMessageBubble(
                             Text(
                                 text = quotedMessage?.body ?: "Original message",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = contentColor.copy(alpha = 0.80f),
+                                color = contentColor.copy(alpha = 0.82f),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -211,24 +210,25 @@ fun WhatsForkMessageBubble(
                     val isImage = message.mediaType == "image" || message.mediaType == "sticker"
                     val isVoice = message.mediaType == "voice" || message.mediaType == "audio"
                     val isVideo = message.mediaType == "video"
+                    val localFile = message.mediaPath?.let { File(it) }?.takeIf { it.exists() }
 
-                    if (isImage && message.mediaPath != null) {
+                    if (isImage && localFile != null) {
                         AsyncImage(
-                            model = File(message.mediaPath),
+                            model = localFile,
                             contentDescription = effectiveLabel,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 120.dp, max = 240.dp)
                                 .padding(bottom = 6.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(16.dp))
                         )
                     } else {
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 6.dp),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = contentColor.copy(alpha = 0.10f)
                         ) {
                             Row(
@@ -287,10 +287,10 @@ fun WhatsForkMessageBubble(
                                     )
                                     val subLabel = when {
                                         message.mediaDecryptProgress != null -> "Decrypting…"
+                                        isVoice && message.mediaDurationSecs != null -> formatDuration(message.mediaDurationSecs)
                                         message.mediaPath == null -> "Tap to download"
                                         isVoice -> if (isPlayingVoice) "Playing…" else "Tap to play"
-                                        message.fileLength != null -> "${(message.fileLength / 1024L).coerceAtLeast(1)} KB"
-                                        else -> null
+                                        else -> "Tap to open"
                                     }
                                     if (subLabel != null) {
                                         Text(
@@ -316,103 +316,91 @@ fun WhatsForkMessageBubble(
                 if (message.isUndecryptable) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Rounded.LockClock,
-                            contentDescription = "Waiting for encrypted message",
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (message.undecryptableTimedOut) {
-                                "Couldn't decrypt — ask the sender to resend"
-                            } else {
-                                "Waiting for encrypted message… Tap to retry"
-                            },
+                            text = "Waiting for this message. Tap to retry.",
                             style = MaterialTheme.typography.bodyMedium,
                             fontStyle = FontStyle.Italic
                         )
                     }
-                } else {
-                    val hideRedundantBody = hasMedia && (
-                        message.body == effectiveLabel ||
-                            message.body in setOf("[Photo]", "[Video]", "[Document]", "[Voice message]", "[Sticker]")
+                } else if (message.body.isNotBlank()) {
+                    Text(
+                        text = message.body,
+                        style = MaterialTheme.typography.bodyLarge
                     )
-                    if (!hideRedundantBody) {
-                        Text(
-                            text = message.body,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontStyle = if (message.isDeleted) FontStyle.Italic else FontStyle.Normal
-                        )
-                    }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.End)
-                        .padding(top = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (message.isEdited && !message.isDeleted) {
-                        Text(
-                            text = "Edited",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = contentColor.copy(alpha = 0.72f)
-                        )
-                    }
+                if (message.isEdited) {
                     Text(
-                        text = formatTime(message.timestampMs),
+                        text = "Edited",
                         style = MaterialTheme.typography.labelSmall,
-                        color = contentColor.copy(alpha = 0.76f)
+                        fontStyle = FontStyle.Italic,
+                        color = contentColor.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .padding(top = 2.dp)
                     )
-                    if (message.fromMe) {
-                        val (icon, tint, label) = when (message.outboxStatus) {
-                            OutboxStatus.PENDING -> Triple(Icons.Rounded.AccessTime, contentColor.copy(alpha = 0.76f), "Message pending")
-                            OutboxStatus.SENT -> Triple(Icons.Rounded.Check, contentColor.copy(alpha = 0.76f), "Message sent")
-                            OutboxStatus.DELIVERED -> Triple(Icons.Rounded.DoneAll, contentColor.copy(alpha = 0.76f), "Message delivered")
-                            OutboxStatus.READ -> Triple(
-                                Icons.Rounded.DoneAll,
-                                if (!isDark) contentColor else semantics.receiptRead,
-                                "Message read"
-                            )
-                            OutboxStatus.FAILED -> Triple(Icons.Rounded.ErrorOutline, MaterialTheme.colorScheme.error, "Message failed, tap for options")
-                        }
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = label,
-                            modifier = Modifier
-                                .size(14.dp)
-                                .semantics { contentDescription = label },
-                            tint = tint
-                        )
-                    }
                 }
             }
         }
 
+        // Overlapping floating reaction chip
         if (message.reactionSummary.isNotBlank()) {
             Surface(
                 modifier = Modifier
                     .offset(y = (-6).dp)
                     .padding(horizontal = 8.dp),
                 shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 shadowElevation = 2.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainer)
             ) {
                 Text(
                     text = message.reactionSummary,
                     style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        // 1:1 Google Messages external delivery receipt icon right below last outgoing bubble in cluster
+        if (message.fromMe && !isClusteredBottom) {
+            Row(
+                modifier = Modifier.padding(top = 3.dp, end = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val (icon, tint, label) = when (message.outboxStatus) {
+                    OutboxStatus.PENDING -> Triple(Icons.Rounded.AccessTime, MaterialTheme.colorScheme.onSurfaceVariant, "Message pending")
+                    OutboxStatus.SENT -> Triple(Icons.Outlined.CheckCircle, MaterialTheme.colorScheme.onSurfaceVariant, "Message sent")
+                    OutboxStatus.DELIVERED -> Triple(Icons.Rounded.DoneAll, MaterialTheme.colorScheme.onSurfaceVariant, "Message delivered")
+                    OutboxStatus.READ -> Triple(Icons.Rounded.CheckCircle, semantics.receiptRead, "Message read")
+                    OutboxStatus.FAILED -> Triple(Icons.Rounded.ErrorOutline, MaterialTheme.colorScheme.error, "Message failed, tap for options")
+                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .semantics { contentDescription = label },
+                    tint = tint
                 )
             }
         }
     }
 }
 
-private val timeFormatter = object : ThreadLocal<SimpleDateFormat>() {
-    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+private fun formatDuration(secs: Int): String {
+    val m = secs / 60
+    val s = secs % 60
+    return "%d:%02d".format(m, s)
 }
 
-private fun formatTime(timestampMs: Long): String {
-    return timeFormatter.get()?.format(Date(timestampMs)).orEmpty()
+internal fun formatBubbleTime(timestampMs: Long): String {
+    if (timestampMs <= 0L) return ""
+    return SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestampMs)).lowercase(Locale.getDefault())
 }

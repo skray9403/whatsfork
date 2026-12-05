@@ -1,6 +1,7 @@
 package com.whatsfork.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,8 +38,8 @@ import androidx.compose.ui.unit.dp
 import com.whatsfork.app.ui.theme.googleMessagesAvatarColors
 
 /**
- * 1:1 Google Messages Material 3 Top App Bar (clean surface, optional contact avatar,
- * crisp title/subtitle, and icon actions without heavy drop-shadow pill borders).
+ * 1:1 Material 3 Expressive Google Messages Top App Bar seated on `surfaceContainer`
+ * directly above the rounded-top `surfaceContainerLowest` content sheet.
  */
 @Composable
 fun FloatingPillHeader(
@@ -43,7 +47,9 @@ fun FloatingPillHeader(
     subtitle: String? = null,
     statusColor: Color? = null,
     avatarKey: String? = null,
+    isGroupAvatar: Boolean = false,
     subtitleAccent: Boolean = false,
+    onTitleClick: (() -> Unit)? = null,
     leadingIcon: ImageVector? = null,
     leadingDescription: String = "Back",
     onLeadingClick: (() -> Unit)? = null,
@@ -54,14 +60,14 @@ fun FloatingPillHeader(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .heightIn(min = 60.dp)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (leadingIcon != null && onLeadingClick != null) {
@@ -79,63 +85,93 @@ fun FloatingPillHeader(
                 Spacer(Modifier.width(12.dp))
             }
 
-            if (avatarKey != null) {
-                val (bg, fg) = googleMessagesAvatarColors(avatarKey, isDark)
-                Surface(
-                    modifier = Modifier.size(38.dp),
-                    shape = CircleShape,
-                    color = bg
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = title.take(1).uppercase(),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = fg
-                        )
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = title,
-                    style = if (avatarKey != null) {
-                        MaterialTheme.typography.titleMedium
-                    } else {
-                        MaterialTheme.typography.titleLarge
-                    },
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (statusColor != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(statusColor)
-                            )
-                            Spacer(Modifier.width(5.dp))
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (onTitleClick != null) {
+                            Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onTitleClick)
+                                .padding(vertical = 4.dp, horizontal = 2.dp)
+                        } else {
+                            Modifier
                         }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (subtitleAccent) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (avatarKey != null) {
+                    val (bg, fg) = googleMessagesAvatarColors(avatarKey, isDark)
+                    Surface(
+                        modifier = Modifier.size(36.dp),
+                        shape = CircleShape,
+                        color = bg
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            when {
+                                isGroupAvatar -> Icon(
+                                    imageVector = Icons.Rounded.Group,
+                                    contentDescription = null,
+                                    tint = fg,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                title.firstOrNull()?.isLetter() == true -> Text(
+                                    text = title.take(1).uppercase(),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = fg
+                                )
+                                else -> Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = null,
+                                    tint = fg,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = title,
+                        style = if (avatarKey != null) {
+                            MaterialTheme.typography.titleMedium
+                        } else {
+                            MaterialTheme.typography.titleLarge
+                        },
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (statusColor != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(statusColor)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (subtitleAccent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
                     }
                 }
             }
