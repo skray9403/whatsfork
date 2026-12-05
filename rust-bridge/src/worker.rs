@@ -3,6 +3,9 @@
 //! Owns the `whatsapp_rust::bot::Bot` handle, `SqliteStore`, single-flight connection state,
 //! and executes commands from Kotlin over a typed async bridge.
 
+use std::collections::HashMap;
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -93,6 +96,24 @@ pub struct BridgeCommand {
     pub width: Option<u32>,
     #[serde(default)]
     pub height: Option<u32>,
+    #[serde(default)]
+    pub archived: Option<bool>,
+    #[serde(default)]
+    pub poll_question: Option<String>,
+    #[serde(default)]
+    pub poll_options: Option<Vec<String>>,
+    #[serde(default)]
+    pub selectable_count: Option<u32>,
+}
+
+fn generate_message_secret() -> Vec<u8> {
+    let mut secret = Vec::with_capacity(32);
+    for i in 0..4u64 {
+        let mut h = RandomState::new().build_hasher();
+        h.write_u64(i);
+        secret.extend_from_slice(&h.finish().to_le_bytes());
+    }
+    secret
 }
 
 struct WorkerEventHandler {
@@ -100,6 +121,7 @@ struct WorkerEventHandler {
     paused_405: Arc<AtomicBool>,
     history_seen: Arc<AtomicUsize>,
     client_slot: Arc<Mutex<Option<Arc<Client>>>>,
+    contacts: Arc<Mutex<HashMap<String, Value>>>,
 }
 
 impl WorkerEventHandler {
@@ -428,6 +450,67 @@ impl EventHandler for WorkerEventHandler {
                     "HISTORY_SYNC_CHUNK",
                     json!({ "chats": total, "total": total, "messages": seen, "done": true }),
                 );
+                if !hs.pushnames.is_empty() {
+                    if let Ok(mut map) = self.contacts.lock() {
+                        for pn in &hs.pushnames {
+                            let jid = pn.id.clone().unwrap_or_default();
+                            let name = pn.pushname.clone().unwrap_or_default();
+                            if !jid.is_empty() && !name.is_empty() {
+                                let phone = jid.split('@').next().unwrap_or("").to_string();
+                                map.entry(jid.clone()).or_insert_with(|| {
+                                    json!({ "jid": jid, "name": name, "phone": phone })
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            Event::ArchiveUpdate(u) => {
+                self.emit(
+                    "ARCHIVE_UPDATE",
+                    json!({
+                        "chatJid": u.jid.to_string(),
+                        "archived": u.action.archived.unwrap_or(false),
+                    }),
+                );
+            }
+            Event::MuteUpdate(u) => {
+                self.emit(
+                    "MUTE_UPDATE",
+                    json!({
+                        "chatJid": u.jid.to_string(),
+                        "muted": u.action.muted.unwrap_or(false),
+                    }),
+                );
+            }
+            Event::PinUpdate(u) => {
+                self.emit(
+                    "PIN_UPDATE",
+                    json!({
+                        "chatJid": u.jid.to_string(),
+                        "pinned": u.action.pinned.unwrap_or(false),
+                    }),
+                );
+            }
+            Event::ContactUpdate(u) => {
+                let jid = u.jid.to_string();
+                let name = u
+                    .action
+                    .full_name
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .or(u.action.first_name.as_deref().filter(|s| !s.is_empty()))
+                    .unwrap_or("")
+                    .to_string();
+                if !name.is_empty() {
+                    let phone = jid.split('@').next().unwrap_or("").to_string();
+                    let entry = json!({ "jid": jid, "name": name, "phone": phone });
+                    if let Ok(mut map) = self.contacts.lock() {
+                        map.insert(jid, entry);
+                        let list: Vec<Value> = map.values().cloned().collect();
+                        self.emit("CONTACTS_SYNC", json!({ "contacts": list }));
+                    }
+                }
             }
             _ => {}
         }
@@ -440,6 +523,7 @@ pub struct BridgeRuntime {
     paused_405: Arc<AtomicBool>,
     history_seen: Arc<AtomicUsize>,
     client_slot: Arc<Mutex<Option<Arc<Client>>>>,
+    contacts: Arc<Mutex<HashMap<String, Value>>>,
 }
 
 #[derive(Default)]
@@ -462,6 +546,7 @@ impl BridgeRuntime {
             paused_405: Arc::new(AtomicBool::new(false)),
             history_seen: Arc::new(AtomicUsize::new(0)),
             client_slot: Arc::new(Mutex::new(None)),
+            contacts: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -486,6 +571,7 @@ impl BridgeRuntime {
         let paused_405 = self.paused_405.clone();
         let history_seen = self.history_seen.clone();
         let client_slot = self.client_slot.clone();
+        let contacts = self.contacts.clone();
         let err_sink = sink.clone();
 
         let bot_result: Result<BotHandle> = self.rt.block_on(async move {
@@ -498,6 +584,7 @@ impl BridgeRuntime {
                 paused_405,
                 history_seen,
                 client_slot: client_slot.clone(),
+                contacts,
             };
 
             let bot = Bot::builder()
@@ -558,6 +645,7 @@ impl BridgeRuntime {
             .ok_or_else(|| anyhow!("bridge not initialized"))?;
 
         let sink = self.state.lock().unwrap().sink.clone();
+        let contacts_ref = self.contacts.clone();
 
         self.rt.block_on(async move {
             match cmd.kind.as_str() {
@@ -950,7 +1038,112 @@ impl BridgeRuntime {
                     }
                     Ok(serde_json::to_vec(&json!({ "ok": true, "path": dest }))?)
                 }
-                "GET_CONTACTS" => Ok(serde_json::to_vec(&json!({ "contacts": [] }))?),
+                "SET_ARCHIVED" => {
+                    let chat_jid_str = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for SET_ARCHIVED"))?;
+                    let jid: Jid = chat_jid_str
+                        .parse()
+                        .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
+                    if cmd.archived.unwrap_or(false) {
+                        client.chat_actions().archive_chat(&jid, None).await?;
+                    } else {
+                        client.chat_actions().unarchive_chat(&jid, None).await?;
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "GET_GROUP_INFO" => {
+                    let chat_jid_str = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for GET_GROUP_INFO"))?;
+                    let jid: Jid = chat_jid_str
+                        .parse()
+                        .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
+                    let meta = client
+                        .groups()
+                        .fetch_metadata(&jid)
+                        .await
+                        .map_err(|e| anyhow!("fetch_metadata failed: {e}"))?;
+                    let participants: Vec<Value> = meta
+                        .participants
+                        .iter()
+                        .map(|p| {
+                            let pjid = p.jid.to_string();
+                            let phone = p
+                                .phone_number
+                                .as_ref()
+                                .map(|pn| pn.user.to_string())
+                                .unwrap_or_else(|| pjid.split('@').next().unwrap_or("").to_string());
+                            json!({
+                                "jid": pjid,
+                                "phone": phone,
+                                "isAdmin": p.is_admin(),
+                            })
+                        })
+                        .collect();
+                    Ok(serde_json::to_vec(&json!({
+                        "jid": chat_jid_str,
+                        "subject": meta.subject.unwrap_or_default(),
+                        "description": meta.description.unwrap_or_default(),
+                        "isAnnouncement": meta.is_announcement,
+                        "isLocked": meta.is_locked,
+                        "participants": participants,
+                    }))?)
+                }
+                "SEND_POLL" => {
+                    let chat_jid_str = cmd
+                        .chat_jid
+                        .ok_or_else(|| anyhow!("chatJid required for SEND_POLL"))?;
+                    let jid: Jid = chat_jid_str
+                        .parse()
+                        .map_err(|e| anyhow!("invalid JID {chat_jid_str}: {e}"))?;
+                    let question = cmd
+                        .poll_question
+                        .filter(|s| !s.trim().is_empty())
+                        .ok_or_else(|| anyhow!("pollQuestion required for SEND_POLL"))?;
+                    let options = cmd.poll_options.unwrap_or_default();
+                    if options.len() < 2 {
+                        bail!("at least 2 poll options are required");
+                    }
+                    let selectable = cmd.selectable_count.unwrap_or(1);
+                    let mut poll = wa::message::PollCreationMessage::default();
+                    poll.name = Some(question);
+                    poll.options = options
+                        .into_iter()
+                        .map(|opt| {
+                            let mut o = wa::message::poll_creation_message::Option::default();
+                            o.option_name = Some(opt);
+                            o
+                        })
+                        .collect();
+                    poll.selectable_options_count = Some(selectable);
+                    poll.poll_content_type = Some(wa::message::PollContentType::TEXT.into());
+
+                    let mut msg = wa::Message::default();
+                    let mut mci = wa::MessageContextInfo::default();
+                    mci.message_secret = Some(generate_message_secret());
+                    msg.message_context_info = MessageField::some(mci);
+                    if selectable == 1 {
+                        msg.poll_creation_message_v3 = MessageField::some(poll);
+                    } else {
+                        msg.poll_creation_message = MessageField::some(poll);
+                    }
+                    let resp = client
+                        .send_message(jid, msg)
+                        .await
+                        .map_err(|e| anyhow!("send_message poll failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "serverId": resp.message_id.to_string(),
+                    }))?)
+                }
+                "GET_CONTACTS" => {
+                    let list: Vec<Value> = contacts_ref
+                        .lock()
+                        .map(|m| m.values().cloned().collect())
+                        .unwrap_or_default();
+                    Ok(serde_json::to_vec(&json!({ "contacts": list }))?)
+                }
                 other => bail!("unsupported bridge command: {other}"),
             }
         })
@@ -1004,6 +1197,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(typing.state.as_deref(), Some("paused"));
+    }
+
+    #[test]
+    fn phase4_poll_extraction_and_commands() {
+        let mut poll = wa::message::PollCreationMessage::default();
+        poll.name = Some("Lunch?".to_string());
+        let mut o1 = wa::message::poll_creation_message::Option::default();
+        o1.option_name = Some("Pizza".to_string());
+        let mut o2 = wa::message::poll_creation_message::Option::default();
+        o2.option_name = Some("Sushi".to_string());
+        poll.options = vec![o1, o2];
+        let mut msg = wa::Message::default();
+        msg.poll_creation_message_v3 = MessageField::some(poll);
+        let extracted = extract_message(&msg);
+        assert_eq!(extracted.media_type.as_deref(), Some("poll"));
+        assert!(extracted.text.contains("Lunch?"));
+        assert!(extracted.text.contains("• Pizza"));
+
+        let cmd: BridgeCommand = serde_json::from_str(
+            r#"{"type":"SEND_POLL","chatJid":"123@g.us","pollQuestion":"Lunch?","pollOptions":["Pizza","Sushi"],"selectableCount":1}"#,
+        )
+        .unwrap();
+        assert_eq!(cmd.poll_question.as_deref(), Some("Lunch?"));
+        assert_eq!(cmd.poll_options.as_ref().map(|v| v.len()), Some(2));
     }
 
     #[test]

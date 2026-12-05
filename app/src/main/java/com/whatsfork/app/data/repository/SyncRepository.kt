@@ -11,6 +11,8 @@ import com.whatsfork.app.bridge.ConnectionState
 import com.whatsfork.app.bridge.WaBridge
 import com.whatsfork.app.bridge.WaContact
 import com.whatsfork.app.bridge.WaEvent
+import com.whatsfork.app.bridge.WaGroupInfo
+import com.whatsfork.app.bridge.WaGroupParticipant
 import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.db.MessageRemovalEntity
@@ -509,6 +511,91 @@ class SyncRepository(
 
     suspend fun setChatArchived(chatJid: String, archived: Boolean) {
         db.chatDao().setArchived(chatJid, archived)
+        withContext(Dispatchers.IO) {
+            bridge.sendCommand(
+                type = "SET_ARCHIVED",
+                params = mapOf("chatJid" to chatJid, "archived" to archived)
+            )
+        }
+    }
+
+    suspend fun fetchGroupInfo(groupJid: String): WaGroupInfo? = withContext(Dispatchers.IO) {
+        val raw = bridge.sendCommand(
+            type = "GET_GROUP_INFO",
+            params = mapOf("chatJid" to groupJid)
+        ).getOrNull() ?: return@withContext null
+        runCatching {
+            val obj = JSONObject(raw)
+            val arr = obj.optJSONArray("participants")
+            val participants = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val p = arr.optJSONObject(i) ?: continue
+                        add(
+                            WaGroupParticipant(
+                                jid = p.optString("jid"),
+                                phone = p.optString("phone"),
+                                isAdmin = p.optBoolean("isAdmin")
+                            )
+                        )
+                    }
+                }
+            }
+            WaGroupInfo(
+                jid = obj.optString("jid", groupJid),
+                subject = obj.optString("subject"),
+                description = obj.optString("description"),
+                isAnnouncement = obj.optBoolean("isAnnouncement"),
+                isLocked = obj.optBoolean("isLocked"),
+                participants = participants
+            )
+        }.getOrNull()
+    }
+
+    suspend fun enqueueOutgoingPoll(
+        chatJid: String,
+        question: String,
+        options: List<String>,
+        multiSelect: Boolean = false
+    ) = withContext(Dispatchers.IO) {
+        val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }
+        if (question.isBlank() || cleanOpts.size < 2) return@withContext
+        val clientId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val formatted = "📊 ${question.trim()}
+" + cleanOpts.joinToString("
+") { "• $it" }
+        val pending = MessageEntity(
+            clientMsgId = clientId,
+            chatJid = chatJid,
+            senderJid = "me",
+            senderName = "You",
+            body = formatted,
+            timestampMs = now,
+            fromMe = true,
+            outboxStatus = OutboxStatus.PENDING,
+            mediaType = "poll"
+        )
+        upsertChatPreview(chatJid, "📊 ${question.trim()}", now)
+        db.messageDao().upsertMessage(pending)
+
+        val res = bridge.sendCommand(
+            type = "SEND_POLL",
+            params = mapOf(
+                "chatJid" to chatJid,
+                "pollQuestion" to question.trim(),
+                "pollOptions" to JSONArray(cleanOpts),
+                "selectableCount" to if (multiSelect) 0 else 1
+            )
+        )
+        if (res.isFailure) {
+            db.messageDao().updateOutboxStatus(clientId, OutboxStatus.FAILED)
+        } else {
+            val serverId = runCatching {
+                JSONObject(res.getOrNull().orEmpty()).optString("serverId").takeIf { it.isNotEmpty() }
+            }.getOrNull()
+            db.messageDao().updateOutboxStatus(clientId, OutboxStatus.SENT, serverId)
+        }
     }
 
     suspend fun setChatMuted(chatJid: String, muted: Boolean) {
@@ -785,6 +872,15 @@ class SyncRepository(
                     delay(60_000L)
                     db.messageDao().markUndecryptableTimedOut(event.msgId)
                 }
+            }
+            is WaEvent.ArchiveUpdate -> {
+                db.chatDao().setArchived(event.chatJid, event.archived)
+            }
+            is WaEvent.MuteUpdate -> {
+                db.chatDao().setMuted(event.chatJid, event.muted)
+            }
+            is WaEvent.PinUpdate -> {
+                db.chatDao().setPinned(event.chatJid, event.pinned)
             }
             is WaEvent.ReceiptUpdate -> {
                 val targetStatus = when (event.receiptType.lowercase()) {

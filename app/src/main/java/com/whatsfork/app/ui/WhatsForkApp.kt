@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.whatsfork.app.WhatsForkApplication
 import com.whatsfork.app.bridge.WaEvent
+import com.whatsfork.app.bridge.WaGroupInfo
 import com.whatsfork.app.data.db.StatusEntity
 import com.whatsfork.app.data.preferences.UserPreferences
 import com.whatsfork.app.ui.components.RootTab
@@ -270,6 +271,9 @@ fun WhatsForkApp(
                                                     onSendVoiceNote = { file, dur, mime ->
                                                         scope.launch { app.syncRepository.enqueueOutgoingVoiceNote(selectedJid, file, dur, mime) }
                                                     },
+                                                    onSendPoll = { q, opts, multi ->
+                                                        scope.launch { app.syncRepository.enqueueOutgoingPoll(selectedJid, q, opts, multi) }
+                                                    },
                                                     onRetryFailed = { m ->
                                                         scope.launch { app.syncRepository.retryFailedMessage(m) }
                                                     },
@@ -331,6 +335,9 @@ fun WhatsForkApp(
                                     onSendVoiceNote = { file, dur, mime ->
                                         scope.launch { app.syncRepository.enqueueOutgoingVoiceNote(currentRoute.chatJid, file, dur, mime) }
                                     },
+                                    onSendPoll = { q, opts, multi ->
+                                        scope.launch { app.syncRepository.enqueueOutgoingPoll(currentRoute.chatJid, q, opts, multi) }
+                                    },
                                     onRetryFailed = { m ->
                                         scope.launch { app.syncRepository.retryFailedMessage(m) }
                                     },
@@ -361,8 +368,16 @@ fun WhatsForkApp(
                             }
                             is AppRoute.ChatInfo -> {
                                 val chat by app.syncRepository.observeChat(currentRoute.chatJid).collectAsState(initial = null)
+                                var groupInfo by remember(currentRoute.chatJid) { mutableStateOf<WaGroupInfo?>(null) }
+                                LaunchedEffect(currentRoute.chatJid) {
+                                    if (currentRoute.chatJid.endsWith("@g.us")) {
+                                        groupInfo = app.syncRepository.fetchGroupInfo(currentRoute.chatJid)
+                                    }
+                                }
                                 ChatInfoScreen(
                                     chat = chat,
+                                    groupInfo = groupInfo,
+                                    onTogglePin = { p -> scope.launch { app.syncRepository.setChatPinned(currentRoute.chatJid, p) } },
                                     onToggleMute = { m -> scope.launch { app.syncRepository.setChatMuted(currentRoute.chatJid, m) } },
                                     onToggleArchive = { a -> scope.launch { app.syncRepository.setChatArchived(currentRoute.chatJid, a) } },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }

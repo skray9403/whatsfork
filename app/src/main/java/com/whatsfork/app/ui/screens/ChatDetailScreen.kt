@@ -34,7 +34,12 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Poll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import com.whatsfork.app.bridge.WaGroupInfo
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Reply
@@ -87,6 +92,7 @@ fun ChatDetailScreen(
     onEditMessage: (String, String) -> Unit,
     onSendMedia: (Uri, String) -> Unit,
     onSendVoiceNote: (File, Int, String) -> Unit,
+    onSendPoll: (String, List<String>, Boolean) -> Unit = { _, _, _ -> },
     onRetryFailed: (MessageEntity) -> Unit,
     onDeleteMessage: (String) -> Unit,
     onRevokeMessage: (String) -> Unit,
@@ -106,6 +112,7 @@ fun ChatDetailScreen(
     var selectedContextMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var failedSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showAttachSheet by remember { mutableStateOf(false) }
+    var showPollDialog by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
     var playingMsgId by remember { mutableStateOf<String?>(null) }
@@ -534,8 +541,91 @@ fun ChatDetailScreen(
                     Spacer(Modifier.width(10.dp))
                     Text("Document or File")
                 }
+                TextButton(
+                    onClick = {
+                        showAttachSheet = false
+                        showPollDialog = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Rounded.Poll, contentDescription = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Poll")
+                }
             }
         }
+    }
+
+    if (showPollDialog) {
+        var pollQuestion by remember { mutableStateOf("") }
+        var opt1 by remember { mutableStateOf("") }
+        var opt2 by remember { mutableStateOf("") }
+        var opt3 by remember { mutableStateOf("") }
+        var multiSelect by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showPollDialog = false },
+            title = { Text("Create Poll") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = pollQuestion,
+                        onValueChange = { pollQuestion = it },
+                        label = { Text("Question") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = opt1,
+                        onValueChange = { opt1 = it },
+                        label = { Text("Option 1") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = opt2,
+                        onValueChange = { opt2 = it },
+                        label = { Text("Option 2") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = opt3,
+                        onValueChange = { opt3 = it },
+                        label = { Text("Option 3 (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Allow multiple answers", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = multiSelect, onCheckedChange = { multiSelect = it })
+                    }
+                }
+            },
+            confirmButton = {
+                val opts = listOf(opt1, opt2, opt3).map { it.trim() }.filter { it.isNotEmpty() }
+                TextButton(
+                    enabled = pollQuestion.isNotBlank() && opts.size >= 2,
+                    onClick = {
+                        showPollDialog = false
+                        onSendPoll(pollQuestion.trim(), opts, multiSelect)
+                    }
+                ) {
+                    Text("Send")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPollDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     selectedContextMsg?.let { msg ->
@@ -641,6 +731,8 @@ fun MediaViewerOverlay(
 @Composable
 fun ChatInfoScreen(
     chat: ChatEntity?,
+    groupInfo: WaGroupInfo? = null,
+    onTogglePin: (Boolean) -> Unit = {},
     onToggleMute: (Boolean) -> Unit,
     onToggleArchive: (Boolean) -> Unit,
     onBack: () -> Unit,
@@ -648,50 +740,153 @@ fun ChatInfoScreen(
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         FloatingPillHeader(
-            title = chat?.displayName ?: "Chat Info",
+            title = groupInfo?.subject?.ifBlank { null } ?: chat?.displayName ?: "Chat Info",
+            subtitle = if (chat?.isGroup == true) {
+                groupInfo?.let { "${it.participants.size} members" } ?: "Group"
+            } else {
+                chat?.phoneNumber
+            },
             leadingIcon = Icons.Rounded.ArrowBack,
             onLeadingClick = onBack
         )
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Surface(
-                shape = WhatsForkRadii.groupedRowShape(0, 2),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Mute notifications", style = MaterialTheme.typography.titleMedium)
-                    Switch(
-                        checked = chat?.isMuted == true,
-                        onCheckedChange = onToggleMute
-                    )
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Surface(
+                        shape = WhatsForkRadii.groupedRowShape(0, 3),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Pin chat", style = MaterialTheme.typography.titleMedium)
+                            Switch(
+                                checked = chat?.isPinned == true,
+                                onCheckedChange = onTogglePin
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = WhatsForkRadii.groupedRowShape(1, 3),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Mute notifications", style = MaterialTheme.typography.titleMedium)
+                            Switch(
+                                checked = chat?.isMuted == true,
+                                onCheckedChange = onToggleMute
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = WhatsForkRadii.groupedRowShape(2, 3),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Archive chat", style = MaterialTheme.typography.titleMedium)
+                            Switch(
+                                checked = chat?.isArchived == true,
+                                onCheckedChange = onToggleArchive
+                            )
+                        }
+                    }
                 }
             }
-            Surface(
-                shape = WhatsForkRadii.groupedRowShape(1, 2),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Archive chat", style = MaterialTheme.typography.titleMedium)
-                    Switch(
-                        checked = chat?.isArchived == true,
-                        onCheckedChange = onToggleArchive
-                    )
+
+            if (groupInfo != null && groupInfo.description.isNotBlank()) {
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "Description",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = groupInfo.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (groupInfo != null && groupInfo.participants.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Group,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "${groupInfo.participants.size} Participants",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                itemsIndexed(groupInfo.participants, key = { _, p -> p.jid }) { idx, p ->
+                    Surface(
+                        shape = WhatsForkRadii.groupedRowShape(idx, groupInfo.participants.size),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "+${p.phone}",
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            if (p.isAdmin) {
+                                Text(
+                                    text = "Admin",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

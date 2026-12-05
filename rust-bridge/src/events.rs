@@ -120,5 +120,32 @@ pub fn extract_message(msg: &wa::Message) -> ExtractedMessage {
         return out;
     }
 
+    let poll = msg
+        .poll_creation_message
+        .as_option()
+        .or(msg.poll_creation_message_v2.as_option())
+        .or(msg.poll_creation_message_v3.as_option())
+        .or(msg.poll_creation_message_v5.as_option())
+        .or(msg.poll_creation_message_v6.as_option());
+    if let Some(p) = poll {
+        out.media_type = Some("poll".to_string());
+        let question = p.name.as_deref().unwrap_or("Poll");
+        let opts: Vec<String> = p
+            .options
+            .iter()
+            .filter_map(|o| o.option_name.as_deref())
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("• {s}"))
+            .collect();
+        out.text = if opts.is_empty() {
+            format!("📊 {question}")
+        } else {
+            format!("📊 {question}
+{}", opts.join("
+"))
+        };
+        return out;
+    }
+
     out
 }

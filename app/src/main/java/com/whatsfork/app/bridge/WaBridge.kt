@@ -29,6 +29,21 @@ data class WaContact(
     val phone: String
 )
 
+data class WaGroupParticipant(
+    val jid: String,
+    val phone: String,
+    val isAdmin: Boolean
+)
+
+data class WaGroupInfo(
+    val jid: String,
+    val subject: String,
+    val description: String,
+    val isAnnouncement: Boolean,
+    val isLocked: Boolean,
+    val participants: List<WaGroupParticipant>
+)
+
 data class WaHistoryChat(
     val jid: String,
     val displayName: String,
@@ -142,6 +157,21 @@ sealed interface WaEvent {
         val chatJid: String,
         val msgId: String,
         val timestampMs: Long
+    ) : WaEvent
+
+    data class ArchiveUpdate(
+        val chatJid: String,
+        val archived: Boolean
+    ) : WaEvent
+
+    data class MuteUpdate(
+        val chatJid: String,
+        val muted: Boolean
+    ) : WaEvent
+
+    data class PinUpdate(
+        val chatJid: String,
+        val pinned: Boolean
     ) : WaEvent
 
     data class ReceiptUpdate(
@@ -401,6 +431,18 @@ class RustWaBridgeClient : WaBridge {
                     chatJid = payload.optString("chatJid"),
                     senderJid = payload.optString("sender"),
                     state = payload.optString("state")
+                )
+                "ARCHIVE_UPDATE" -> WaEvent.ArchiveUpdate(
+                    chatJid = payload.optString("chatJid"),
+                    archived = payload.optBoolean("archived")
+                )
+                "MUTE_UPDATE" -> WaEvent.MuteUpdate(
+                    chatJid = payload.optString("chatJid"),
+                    muted = payload.optBoolean("muted")
+                )
+                "PIN_UPDATE" -> WaEvent.PinUpdate(
+                    chatJid = payload.optString("chatJid"),
+                    pinned = payload.optBoolean("pinned")
                 )
                 "CALL_OFFER" -> WaEvent.IncomingCall(
                     callId = payload.optString("callId"),
