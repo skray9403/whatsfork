@@ -1,0 +1,213 @@
+name: ntfy Workflow Status & APK Release
+
+on:
+  workflow_run:
+    workflows: ["WhatsFork CI"]
+    types: [requested, completed]
+
+permissions: {}
+
+jobs:
+  notify-started:
+    if: github.event.action == 'requested'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+
+      - name: Send build started notification
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+          COMMIT_MSG: ${{ github.event.workflow_run.display_title }}
+          ACTOR: ${{ github.event.workflow_run.triggering_actor.login || github.event.workflow_run.actor.login }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          REPO_UPPER="$(printf '%s' "$REPO_NAME" | tr '[:lower:]' '[:upper:]')"
+          export NTFY_TITLE="${REPO_UPPER} | Build Started (#${RUN_NUMBER})"
+          export NTFY_PRIORITY="2"
+          export NTFY_TAGS="rocket"
+          export NTFY_CLICK="${RUN_URL}"
+          export NTFY_ACTIONS="view, Build Logs, ${RUN_URL}"
+          NTFY_MESSAGE="$(printf 'Repository: %s\n\nBUILD STARTED\n\nWorkflow: %s\nBranch: %s\nCommit: %s — %s\nRun: #%s\nTriggered by: %s' \
+            "$REPO_UPPER" "$WORKFLOW_NAME" "$BRANCH" "$SHORT_SHA" "$COMMIT_MSG" "$RUN_NUMBER" "$ACTOR")"
+          export NTFY_MESSAGE
+          bash .github/scripts/ntfy_notify.sh
+
+  notify-completed:
+    if: github.event.action == 'completed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+
+      - name: Evaluate trust boundary and failure classification
+        id: classify
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_FULL_NAME: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          ORIGIN_EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: |
+          TRUSTED="false"
+          if [ "$CONCLUSION" = "success" ] && [ "$ORIGIN_EVENT" = "push" ] && [ "$HEAD_BRANCH" = "$DEFAULT_BRANCH" ] && [ "$HEAD_REPO" = "$REPO_FULL_NAME" ]; then
+            TRUSTED="true"
+          fi
+          echo "trusted_for_release=${TRUSTED}" >> "$GITHUB_OUTPUT"
+
+          STATUS_LABEL="BUILD FINISHED (${CONCLUSION})"
+          FAILURE_STAGE="none"
+          PRIORITY="2"
+          TAGS="information_source"
+
+          if [ "$CONCLUSION" = "success" ]; then
+            STATUS_LABEL="BUILD SUCCESSFUL"
+            PRIORITY="3"
+            TAGS="white_check_mark"
+          elif [ "$CONCLUSION" = "cancelled" ]; then
+            STATUS_LABEL="BUILD CANCELLED"
+            FAILURE_STAGE="cancelled"
+            PRIORITY="4"
+            TAGS="warning"
+          else
+            PRIORITY="5"
+            TAGS="rotating_light"
+            FAILED_STEP="$(gh api "repos/${REPO_FULL_NAME}/actions/runs/${RUN_ID}/jobs" \
+              --jq '[.jobs[].steps[] | select(.conclusion == "failure") | .name] | first // ""' 2>/dev/null || true)"
+            LOWER_STEP="$(printf '%s' "$FAILED_STEP" | tr '[:upper:]' '[:lower:]')"
+            if [[ "$LOWER_STEP" == *"test"* ]]; then
+              STATUS_LABEL="TESTS FAILED"
+              FAILURE_STAGE="unit_tests (${FAILED_STEP})"
+            elif [[ "$LOWER_STEP" == *"lint"* ]] || [[ "$LOWER_STEP" == *"ktlint"* ]] || [[ "$LOWER_STEP" == *"detekt"* ]]; then
+              STATUS_LABEL="LINT FAILED"
+              FAILURE_STAGE="lint (${FAILED_STEP})"
+            elif [[ "$LOWER_STEP" == *"apk"* ]] || [[ "$LOWER_STEP" == *"assemble"* ]]; then
+              STATUS_LABEL="APK GENERATION FAILED"
+              FAILURE_STAGE="apk_build (${FAILED_STEP})"
+            elif [[ "$LOWER_STEP" == *"build"* ]] || [[ "$LOWER_STEP" == *"compile"* ]] || [[ "$LOWER_STEP" == *"rust"* ]]; then
+              STATUS_LABEL="COMPILATION FAILED"
+              FAILURE_STAGE="compilation (${FAILED_STEP})"
+            else
+              STATUS_LABEL="BUILD FAILED"
+              FAILURE_STAGE="${FAILED_STEP:-unknown_step}"
+            fi
+          fi
+
+          echo "status_label=${STATUS_LABEL}" >> "$GITHUB_OUTPUT"
+          echo "failure_stage=${FAILURE_STAGE}" >> "$GITHUB_OUTPUT"
+          echo "priority=${PRIORITY}" >> "$GITHUB_OUTPUT"
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Download APK artifact from trusted default-branch run
+        id: download_apk
+        if: steps.classify.outputs.trusted_for_release == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+          name: whatsfork-debug-apk
+          path: downloaded-apks
+
+      - name: Publish installable APK to rolling ci-latest release
+        id: publish_apk
+        if: steps.classify.outputs.trusted_for_release == 'true' && steps.download_apk.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_DIR: downloaded-apks
+          REPO_FULL_NAME: ${{ github.repository }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: bash .github/scripts/publish_ci_apk.sh
+
+      - name: Send build completion notification
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+          COMMIT_MSG: ${{ github.event.workflow_run.display_title }}
+          ACTOR: ${{ github.event.workflow_run.triggering_actor.login || github.event.workflow_run.actor.login }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          ORIGIN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          TRUSTED_FOR_RELEASE: ${{ steps.classify.outputs.trusted_for_release }}
+          STATUS_LABEL: ${{ steps.classify.outputs.status_label }}
+          FAILURE_STAGE: ${{ steps.classify.outputs.failure_stage }}
+          BASE_PRIORITY: ${{ steps.classify.outputs.priority }}
+          BASE_TAGS: ${{ steps.classify.outputs.tags }}
+          DOWNLOAD_OUTCOME: ${{ steps.download_apk.outcome }}
+          APK_PUBLISHED: ${{ steps.publish_apk.outputs.published }}
+          APK_VARIANTS: ${{ steps.publish_apk.outputs.apk_variants }}
+          APK_ACTIONS: ${{ steps.publish_apk.outputs.apk_actions }}
+          APK_PRIMARY_URL: ${{ steps.publish_apk.outputs.apk_primary_url }}
+          RELEASE_URL: ${{ steps.publish_apk.outputs.release_url }}
+          PUBLISH_FAILURE_REASON: ${{ steps.publish_apk.outputs.failure_reason }}
+        run: |
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          REPO_UPPER="$(printf '%s' "$REPO_NAME" | tr '[:lower:]' '[:upper:]')"
+
+          TITLE="${REPO_UPPER} | ${STATUS_LABEL} (#${RUN_NUMBER})"
+          PRIORITY="${BASE_PRIORITY}"
+          TAGS="${BASE_TAGS}"
+          CLICK="${RUN_URL}"
+          ACTIONS="view, Build Logs, ${RUN_URL}"
+          EXTRA_LINES=""
+
+          if [ "$CONCLUSION" = "success" ]; then
+            if [ "$TRUSTED_FOR_RELEASE" = "true" ]; then
+              if [ "$APK_PUBLISHED" = "true" ] && [ -n "$APK_PRIMARY_URL" ]; then
+                CLICK="${APK_PRIMARY_URL}"
+                ACTIONS="${APK_ACTIONS}; view, Build Logs, ${RUN_URL}"
+                EXTRA_LINES="$(printf 'Variant: %s\n\nAPK: Available' "$APK_VARIANTS")"
+              else
+                TITLE="${REPO_UPPER} | BUILD OK — APK RELEASE FAILED (#${RUN_NUMBER})"
+                PRIORITY="4"
+                TAGS="warning"
+                REASON="${PUBLISH_FAILURE_REASON:-artifact_download_failed}"
+                EXTRA_LINES="APK: Release upload failed (${REASON})"
+              fi
+            else
+              EXTRA_LINES="APK: Skipped (${ORIGIN_EVENT} build — only default-branch pushes publish to ci-latest)"
+            fi
+          elif [ "$CONCLUSION" = "cancelled" ]; then
+            EXTRA_LINES="Result: Cancelled"
+          else
+            EXTRA_LINES="$(printf 'Result: %s\nStage: %s' "$CONCLUSION" "$FAILURE_STAGE")"
+          fi
+
+          export NTFY_TITLE="${TITLE}"
+          export NTFY_PRIORITY="${PRIORITY}"
+          export NTFY_TAGS="${TAGS}"
+          export NTFY_CLICK="${CLICK}"
+          export NTFY_ACTIONS="${ACTIONS}"
+          NTFY_MESSAGE="$(printf 'Repository: %s\n\n%s\n\nWorkflow: %s\nBranch: %s\nCommit: %s — %s\nRun: #%s\nTriggered by: %s\n%s' \
+            "$REPO_UPPER" "$STATUS_LABEL" "$WORKFLOW_NAME" "$BRANCH" "$SHORT_SHA" "$COMMIT_MSG" "$RUN_NUMBER" "$ACTOR" "$EXTRA_LINES")"
+          export NTFY_MESSAGE
+          bash .github/scripts/ntfy_notify.sh

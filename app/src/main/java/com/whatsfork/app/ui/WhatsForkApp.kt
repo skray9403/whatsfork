@@ -1,6 +1,17 @@
 package com.whatsfork.app.ui
 
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -125,6 +136,7 @@ fun WhatsForkApp(
     val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Chats) }
     var activeTab by remember { mutableStateOf(RootTab.CHATS) }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+    var predictiveBackEdge by remember { mutableStateOf(BackEventCompat.EDGE_LEFT) }
 
     val currentRoute = backStack.last()
     val previousRoute = backStack.getOrNull(backStack.lastIndex - 1) ?: AppRoute.Chats
@@ -134,6 +146,7 @@ fun WhatsForkApp(
         try {
             progressFlow.collect { backEvent ->
                 predictiveBackProgress = backEvent.progress
+                predictiveBackEdge = backEvent.swipeEdge
             }
             predictiveBackProgress = 0f
             if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
@@ -208,7 +221,45 @@ fun WhatsForkApp(
                 }
                 else -> {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        when (currentRoute) {
+                        val isRootTarget = currentRoute is AppRoute.Chats ||
+                            currentRoute is AppRoute.Status ||
+                            currentRoute is AppRoute.Settings
+                        AnimatedContent(
+                            targetState = currentRoute,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    if (predictiveBackProgress > 0f) {
+                                        val p = predictiveBackProgress.coerceIn(0f, 1f)
+                                        val sVal = 1f - 0.08f * p
+                                        scaleX = sVal
+                                        scaleY = sVal
+                                        val dir = if (predictiveBackEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                                        translationX = dir * 24.dp.toPx() * p
+                                        shape = RoundedCornerShape(28.dp * p)
+                                        clip = true
+                                    }
+                                },
+                            transitionSpec = {
+                                val enteringRoot = targetState is AppRoute.Chats ||
+                                    targetState is AppRoute.Status ||
+                                    targetState is AppRoute.Settings
+                                val leavingRoot = initialState is AppRoute.Chats ||
+                                    initialState is AppRoute.Status ||
+                                    initialState is AppRoute.Settings
+                                if (enteringRoot && leavingRoot) {
+                                    fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                                } else if (!enteringRoot) {
+                                    (slideInHorizontally(tween(240)) { it / 5 } + fadeIn(tween(200))) togetherWith
+                                        (slideOutHorizontally(tween(240)) { -it / 10 } + fadeOut(tween(140)))
+                                } else {
+                                    (slideInHorizontally(tween(240)) { -it / 10 } + fadeIn(tween(200))) togetherWith
+                                        (slideOutHorizontally(tween(240)) { it / 5 } + fadeOut(tween(140)))
+                                }
+                            },
+                            label = "whatsforkRouteTransition"
+                        ) { route ->
+                        when (route) {
                             AppRoute.Chats -> {
                                 val navigator = rememberListDetailPaneScaffoldNavigator<String>()
                                 ListDetailPaneScaffold(
@@ -309,16 +360,16 @@ fun WhatsForkApp(
                                 )
                             }
                             is AppRoute.ChatDetail -> {
-                                val chat by app.syncRepository.observeChat(currentRoute.chatJid).collectAsState(initial = null)
-                                val msgs by app.syncRepository.observeMessages(currentRoute.chatJid).collectAsState(initial = emptyList())
+                                val chat by app.syncRepository.observeChat(route.chatJid).collectAsState(initial = null)
+                                val msgs by app.syncRepository.observeMessages(route.chatJid).collectAsState(initial = emptyList())
                                 ChatDetailScreen(
                                     chat = chat,
                                     messages = msgs,
-                                    typingState = typingByChat[currentRoute.chatJid],
+                                    typingState = typingByChat[route.chatJid],
                                     onSendMessage = { text, replyTo ->
                                         scope.launch {
                                             app.syncRepository.enqueueOutgoingMessage(
-                                                chatJid = currentRoute.chatJid,
+                                                chatJid = route.chatJid,
                                                 text = text,
                                                 replyToMsgId = replyTo?.serverMsgId ?: replyTo?.clientMsgId,
                                                 replyToSender = replyTo?.senderJid,
@@ -327,16 +378,16 @@ fun WhatsForkApp(
                                         }
                                     },
                                     onEditMessage = { id, newText ->
-                                        scope.launch { app.syncRepository.editMessage(currentRoute.chatJid, id, newText) }
+                                        scope.launch { app.syncRepository.editMessage(route.chatJid, id, newText) }
                                     },
                                     onSendMedia = { uri, kind ->
-                                        scope.launch { app.syncRepository.enqueueOutgoingMedia(currentRoute.chatJid, uri, kind) }
+                                        scope.launch { app.syncRepository.enqueueOutgoingMedia(route.chatJid, uri, kind) }
                                     },
                                     onSendVoiceNote = { file, dur, mime ->
-                                        scope.launch { app.syncRepository.enqueueOutgoingVoiceNote(currentRoute.chatJid, file, dur, mime) }
+                                        scope.launch { app.syncRepository.enqueueOutgoingVoiceNote(route.chatJid, file, dur, mime) }
                                     },
                                     onSendPoll = { q, opts, multi ->
-                                        scope.launch { app.syncRepository.enqueueOutgoingPoll(currentRoute.chatJid, q, opts, multi) }
+                                        scope.launch { app.syncRepository.enqueueOutgoingPoll(route.chatJid, q, opts, multi) }
                                     },
                                     onRetryFailed = { m ->
                                         scope.launch { app.syncRepository.retryFailedMessage(m) }
@@ -348,10 +399,10 @@ fun WhatsForkApp(
                                         scope.launch { app.syncRepository.deleteMessage(id, revokeForEveryone = true) }
                                     },
                                     onReactMessage = { id, emoji ->
-                                        scope.launch { app.syncRepository.reactToMessage(currentRoute.chatJid, id, emoji) }
+                                        scope.launch { app.syncRepository.reactToMessage(route.chatJid, id, emoji) }
                                     },
                                     onTypingChange = { composing ->
-                                        scope.launch { app.syncRepository.sendTyping(currentRoute.chatJid, composing) }
+                                        scope.launch { app.syncRepository.sendTyping(route.chatJid, composing) }
                                     },
                                     onRetryUndecryptable = { _ -> app.bridge.sendCommand("RECONNECT_NETWORK") },
                                     onOpenMedia = { m ->
@@ -362,30 +413,30 @@ fun WhatsForkApp(
                                             }
                                         }
                                     },
-                                    onOpenChatInfo = { backStack.add(AppRoute.ChatInfo(currentRoute.chatJid)) },
+                                    onOpenChatInfo = { backStack.add(AppRoute.ChatInfo(route.chatJid)) },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                             }
                             is AppRoute.ChatInfo -> {
-                                val chat by app.syncRepository.observeChat(currentRoute.chatJid).collectAsState(initial = null)
-                                var groupInfo by remember(currentRoute.chatJid) { mutableStateOf<WaGroupInfo?>(null) }
-                                LaunchedEffect(currentRoute.chatJid) {
-                                    if (currentRoute.chatJid.endsWith("@g.us")) {
-                                        groupInfo = app.syncRepository.fetchGroupInfo(currentRoute.chatJid)
+                                val chat by app.syncRepository.observeChat(route.chatJid).collectAsState(initial = null)
+                                var groupInfo by remember(route.chatJid) { mutableStateOf<WaGroupInfo?>(null) }
+                                LaunchedEffect(route.chatJid) {
+                                    if (route.chatJid.endsWith("@g.us")) {
+                                        groupInfo = app.syncRepository.fetchGroupInfo(route.chatJid)
                                     }
                                 }
                                 ChatInfoScreen(
                                     chat = chat,
                                     groupInfo = groupInfo,
-                                    onTogglePin = { p -> scope.launch { app.syncRepository.setChatPinned(currentRoute.chatJid, p) } },
-                                    onToggleMute = { m -> scope.launch { app.syncRepository.setChatMuted(currentRoute.chatJid, m) } },
-                                    onToggleArchive = { a -> scope.launch { app.syncRepository.setChatArchived(currentRoute.chatJid, a) } },
+                                    onTogglePin = { p -> scope.launch { app.syncRepository.setChatPinned(route.chatJid, p) } },
+                                    onToggleMute = { m -> scope.launch { app.syncRepository.setChatMuted(route.chatJid, m) } },
+                                    onToggleArchive = { a -> scope.launch { app.syncRepository.setChatArchived(route.chatJid, a) } },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                             }
                             is AppRoute.MediaViewer -> MediaViewerOverlay(
-                                mediaPath = currentRoute.path,
-                                label = currentRoute.label,
+                                mediaPath = route.path,
+                                label = route.label,
                                 onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                             )
                             AppRoute.Search -> {
@@ -434,7 +485,7 @@ fun WhatsForkApp(
                                 }
                             )
                             is AppRoute.StatusViewer -> StatusViewerOverlay(
-                                status = currentRoute.status,
+                                status = route.status,
                                 onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                             )
                             AppRoute.StatusComposer -> StatusComposerScreen(
@@ -447,7 +498,7 @@ fun WhatsForkApp(
                                 connectionState = connectionState,
                                 onOpenSubRoute = { sub -> backStack.add(AppRoute.SettingsSub(sub)) }
                             )
-                            is AppRoute.SettingsSub -> when (currentRoute.sub) {
+                            is AppRoute.SettingsSub -> when (route.sub) {
                                 SettingsSubRoute.CONNECTION -> ConnectionDiagnosticsScreen(
                                     connectionState = connectionState,
                                     aarVersion = app.bridge.aarProtocolVersion,
@@ -478,6 +529,8 @@ fun WhatsForkApp(
                                 )
                                 SettingsSubRoute.ABOUT -> AboutRisksScreen()
                             }
+                        }
+
                         }
 
                         val showDock = currentRoute is AppRoute.Chats ||

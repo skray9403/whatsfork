@@ -28,7 +28,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -203,11 +209,13 @@ fun ChatDetailScreen(
         val headerSubtitle = when {
             typingState?.contains("recording") == true -> "recording audio…"
             typingState != null -> "typing…"
-            else -> chat?.phoneNumber
+            else -> chat?.phoneNumber ?: "End-to-end encrypted"
         }
         FloatingPillHeader(
             title = chat?.displayName ?: "Chat",
             subtitle = headerSubtitle,
+            avatarKey = chat?.jid ?: "chat",
+            subtitleAccent = typingState != null,
             leadingIcon = if (showBackPill) Icons.Rounded.ArrowBack else null,
             onLeadingClick = if (showBackPill) onBack else null,
             trailingContent = {
@@ -263,12 +271,29 @@ fun ChatDetailScreen(
                     val clusteredBottom = newer != null && newer.fromMe == msg.fromMe && !newer.isUnsupportedCall
                     val clusteredTop = older != null && older.fromMe == msg.fromMe && !older.isUnsupportedCall
 
-                    WhatsForkMessageBubble(
-                        message = msg,
-                        isClusteredTop = clusteredTop,
-                        isClusteredBottom = clusteredBottom,
-                        isPlayingVoice = playingMsgId == msg.clientMsgId,
-                        quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
+                    val showDateHeader = older == null || !isSameDay(msg.timestampMs, older.timestampMs)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (showDateHeader) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = formatDayDivider(msg.timestampMs),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        WhatsForkMessageBubble(
+                            message = msg,
+                            isClusteredTop = clusteredTop && !showDateHeader,
+                            isClusteredBottom = clusteredBottom,
+                            isPlayingVoice = playingMsgId == msg.clientMsgId,
+                            quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
+                            showSenderName = chat?.isGroup == true,
                         onBubbleTapOrLongPress = { selectedContextMsg = msg },
                         onFailedTap = { failedSheetMsg = msg },
                         onUndecryptableTap = { onRetryUndecryptable(msg) },
@@ -283,7 +308,8 @@ fun ChatDetailScreen(
                                 onOpenMedia(msg)
                             }
                         }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -408,32 +434,40 @@ fun ChatDetailScreen(
                 }
             } else {
                 Surface(
+                    modifier = Modifier.size(46.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    onClick = { showAttachSheet = true }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Add attachment or poll",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 52.dp),
+                        .heightIn(min = 48.dp),
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 6.dp, end = 16.dp),
+                        modifier = Modifier.padding(start = 18.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { showAttachSheet = true }) {
-                            Icon(
-                                imageVector = Icons.Rounded.AttachFile,
-                                contentDescription = "Attach media or document",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(vertical = 14.dp),
+                                .padding(vertical = 12.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (draftText.isEmpty()) {
                                 Text(
-                                    text = "Message",
+                                    text = "Text message",
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -448,17 +482,32 @@ fun ChatDetailScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
+                        if (draftText.isEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    visualMediaPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                    )
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoLibrary,
+                                    contentDescription = "Quick photo or video",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.width(8.dp))
                 val hasText = draftText.isNotBlank()
                 Surface(
-                    modifier = Modifier.size(52.dp),
+                    modifier = Modifier.size(48.dp),
                     shape = CircleShape,
                     color = if (hasText) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
+                        MaterialTheme.colorScheme.primaryContainer
                     },
                     onClick = {
                         if (hasText) {
@@ -890,5 +939,24 @@ fun ChatInfoScreen(
                 }
             }
         }
+    }
+}
+
+private fun isSameDay(aMs: Long, bMs: Long): Boolean {
+    val ca = Calendar.getInstance().apply { timeInMillis = aMs }
+    val cb = Calendar.getInstance().apply { timeInMillis = bMs }
+    return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR) &&
+        ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR)
+}
+
+private fun formatDayDivider(tsMs: Long): String {
+    val now = Calendar.getInstance()
+    val then = Calendar.getInstance().apply { timeInMillis = tsMs }
+    return when {
+        now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
+            now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR) -> "Today"
+        now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
+            now.get(Calendar.DAY_OF_YEAR) - then.get(Calendar.DAY_OF_YEAR) == 1 -> "Yesterday"
+        else -> SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(tsMs))
     }
 }
