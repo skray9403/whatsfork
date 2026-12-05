@@ -9,13 +9,13 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ChatDao {
-    @Query("SELECT * FROM chats WHERE isArchived = 0 AND jid != 'status@broadcast' ORDER BY isPinned DESC, lastMessageTimestampMs DESC")
+    @Query("SELECT * FROM chats WHERE isArchived = 0 AND jid != 'status@broadcast' AND jid NOT LIKE '%@newsletter' ORDER BY isPinned DESC, lastMessageTimestampMs DESC")
     fun observeActiveChats(): Flow<List<ChatEntity>>
 
-    @Query("SELECT * FROM chats WHERE isArchived = 1 AND jid != 'status@broadcast' ORDER BY lastMessageTimestampMs DESC")
+    @Query("SELECT * FROM chats WHERE isArchived = 1 AND jid != 'status@broadcast' AND jid NOT LIKE '%@newsletter' ORDER BY lastMessageTimestampMs DESC")
     fun observeArchivedChats(): Flow<List<ChatEntity>>
 
-    @Query("SELECT COUNT(*) FROM chats WHERE isArchived = 1 AND jid != 'status@broadcast'")
+    @Query("SELECT COUNT(*) FROM chats WHERE isArchived = 1 AND jid != 'status@broadcast' AND jid NOT LIKE '%@newsletter'")
     fun observeArchivedCount(): Flow<Int>
 
     @Query("SELECT * FROM chats WHERE jid = :jid LIMIT 1")
@@ -24,7 +24,7 @@ interface ChatDao {
     @Query("SELECT * FROM chats WHERE jid = :jid LIMIT 1")
     suspend fun getChat(jid: String): ChatEntity?
 
-    @Query("SELECT * FROM chats WHERE jid != 'status@broadcast' AND (displayName LIKE '%' || :query || '%' OR lastMessagePreview LIKE '%' || :query || '%') ORDER BY lastMessageTimestampMs DESC")
+    @Query("SELECT * FROM chats WHERE jid != 'status@broadcast' AND jid NOT LIKE '%@newsletter' AND (displayName LIKE '%' || :query || '%' OR lastMessagePreview LIKE '%' || :query || '%') ORDER BY lastMessageTimestampMs DESC")
     fun searchChats(query: String): Flow<List<ChatEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -53,6 +53,12 @@ interface ChatDao {
 
     @Query("DELETE FROM messages WHERE chatJid IN (:jids)")
     suspend fun deleteMessagesForChats(jids: List<String>)
+
+    @Query("DELETE FROM chats WHERE jid LIKE '%@newsletter'")
+    suspend fun deleteNewsletterChats()
+
+    @Query("DELETE FROM messages WHERE chatJid LIKE '%@newsletter'")
+    suspend fun deleteNewsletterMessages()
 
     @Query("DELETE FROM chats")
     suspend fun deleteAllChats()

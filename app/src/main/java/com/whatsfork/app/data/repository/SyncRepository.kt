@@ -954,6 +954,8 @@ class SyncRepository(
         }
         db.chatDao().deleteChats(listOf("status@broadcast"))
         db.chatDao().deleteMessagesForChats(listOf("status@broadcast"))
+        db.chatDao().deleteNewsletterChats()
+        db.chatDao().deleteNewsletterMessages()
         statusMsgs.size
     }
 
@@ -1200,7 +1202,7 @@ class SyncRepository(
     }
 
     fun ensureAvatarLoaded(jid: String, preview: Boolean = true, forceRefresh: Boolean = false) {
-        if (jid.isBlank() || jid == "status@broadcast") return
+        if (jid.isBlank() || jid == "status@broadcast" || jid.endsWith("@newsletter")) return
         val hadCache = hydrateCachedAvatar(jid)
         val attemptKey = if (preview) "$jid:p" else "$jid:f"
         if (!forceRefresh && hadCache && preview) return
@@ -1320,7 +1322,7 @@ class SyncRepository(
             }
             is WaEvent.HistorySyncData -> {
                 val chatEntities = event.chats
-                    .filterNot { it.jid == "status@broadcast" }
+                    .filterNot { it.jid == "status@broadcast" || it.jid.endsWith("@newsletter") }
                     .map { c ->
                     ChatEntity(
                         jid = c.jid,
@@ -1359,7 +1361,7 @@ class SyncRepository(
                     db.statusDao().upsertStatuses(broadcastStatuses)
                 }
                 val msgEntities = event.messages
-                    .filterNot { it.msgId in removedSet || it.chatJid == "status@broadcast" }
+                    .filterNot { it.msgId in removedSet || it.chatJid == "status@broadcast" || it.chatJid.endsWith("@newsletter") }
                     .map { m ->
                         MessageEntity(
                             clientMsgId = m.msgId,
@@ -1390,6 +1392,10 @@ class SyncRepository(
                 )
             }
             is WaEvent.IncomingMessage -> {
+                if (event.chatJid.endsWith("@newsletter")) {
+                    scope.launch { refreshChannels() }
+                    return
+                }
                 // If this resolves an earlier undecryptable placeholder, update it cleanly
                 val prior = db.messageDao().getByAnyId(event.msgId)
                 if (prior != null && prior.isUndecryptable) {

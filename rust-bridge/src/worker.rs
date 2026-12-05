@@ -1515,7 +1515,7 @@ impl BridgeRuntime {
                     if recipient_jids.is_empty() {
                         if let Ok(map) = contacts_ref.lock() {
                             for k in map.keys() {
-                                if !k.ends_with("@g.us") && k != "status@broadcast" {
+                                if !k.ends_with("@g.us") && !k.ends_with("@newsletter") && k != "status@broadcast" {
                                     if let Ok(j) = k.parse::<Jid>() {
                                         recipient_jids.push(j);
                                     }
@@ -1565,7 +1565,7 @@ impl BridgeRuntime {
                     if recipient_jids.is_empty() {
                         if let Ok(map) = contacts_ref.lock() {
                             for k in map.keys() {
-                                if !k.ends_with("@g.us") && k != "status@broadcast" {
+                                if !k.ends_with("@g.us") && !k.ends_with("@newsletter") && k != "status@broadcast" {
                                     if let Ok(j) = k.parse::<Jid>() {
                                         recipient_jids.push(j);
                                     }
@@ -1603,7 +1603,7 @@ impl BridgeRuntime {
                     if recipient_jids.is_empty() {
                         if let Ok(map) = contacts_ref.lock() {
                             for k in map.keys() {
-                                if !k.ends_with("@g.us") && k != "status@broadcast" {
+                                if !k.ends_with("@g.us") && !k.ends_with("@newsletter") && k != "status@broadcast" {
                                     if let Ok(j) = k.parse::<Jid>() {
                                         recipient_jids.push(j);
                                     }
