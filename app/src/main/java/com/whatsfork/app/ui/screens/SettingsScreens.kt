@@ -431,7 +431,7 @@ fun AboutRisksScreen(modifier: Modifier = Modifier) {
     ) {
         Text("Risks & How WhatsFork Connects", style = MaterialTheme.typography.titleLarge)
         Text(
-            "WhatsFork runs whatsmeow directly on your device without a relay server. Because it is an unofficial client, Meta may restrict or ban accounts. Voice and video calls are not supported in v1.",
+            "WhatsFork runs whatsapp-rust directly on your device without a relay server. Because it is an unofficial client, Meta may restrict or ban accounts. Voice and video calls are not supported in v1.",
             style = MaterialTheme.typography.bodyMedium
         )
     }

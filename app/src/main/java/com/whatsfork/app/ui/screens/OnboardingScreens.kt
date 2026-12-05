@@ -149,7 +149,7 @@ fun RiskDisclosureScreen(
                         )
                     }
                     Text(
-                        text = "WhatsFork connects directly on-device using the open-source whatsmeow linked-device protocol. It is not affiliated with Meta or WhatsApp. Using unofficial clients carries a risk of temporary or permanent account restriction.",
+                        text = "WhatsFork connects directly on-device using the open-source whatsapp-rust linked-device protocol. It is not affiliated with Meta or WhatsApp. Using unofficial clients carries a risk of temporary or permanent account restriction.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -415,7 +415,7 @@ fun DeviceLinkingScreen(
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = qrPayload ?: if (aarAvailable) "Waiting for QR from whatsmeow…" else "Bundle whatsmeow-bridge.aar to generate live QR.",
+                                text = qrPayload ?: if (aarAvailable) "Waiting for QR from Rust bridge…" else "Build libwhatsfork_bridge.so to generate live QR.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
