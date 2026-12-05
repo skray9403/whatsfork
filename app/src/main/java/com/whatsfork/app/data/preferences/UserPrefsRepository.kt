@@ -107,7 +107,8 @@ data class UserPreferences(
     val sendReadReceipts: Boolean = true,
     val sendTypingIndicator: Boolean = true,
     val showOnlinePresence: Boolean = true,
-    val disableLinkPreviews: Boolean = false
+    val disableLinkPreviews: Boolean = false,
+    val starredMessageIds: Set<String> = emptySet()
 ) {
     fun effectiveThemeForChat(jid: String): ChatThemePreset =
         ChatThemePreset.fromId(chatThemes[jid] ?: defaultChatThemeId)
@@ -160,6 +161,7 @@ class UserPrefsRepository(private val context: Context) {
         val SEND_TYPING_INDICATOR = booleanPreferencesKey("send_typing_indicator")
         val SHOW_ONLINE_PRESENCE = booleanPreferencesKey("show_online_presence")
         val DISABLE_LINK_PREVIEWS = booleanPreferencesKey("disable_link_previews")
+        val STARRED_MSGS_JSON = stringPreferencesKey("starred_msgs_json")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -201,7 +203,8 @@ class UserPrefsRepository(private val context: Context) {
             sendReadReceipts = prefs[Keys.SEND_READ_RECEIPTS] ?: true,
             sendTypingIndicator = prefs[Keys.SEND_TYPING_INDICATOR] ?: true,
             showOnlinePresence = prefs[Keys.SHOW_ONLINE_PRESENCE] ?: true,
-            disableLinkPreviews = prefs[Keys.DISABLE_LINK_PREVIEWS] ?: false
+            disableLinkPreviews = prefs[Keys.DISABLE_LINK_PREVIEWS] ?: false,
+            starredMessageIds = decodeStringSet(prefs[Keys.STARRED_MSGS_JSON])
         )
     }
 
@@ -362,6 +365,21 @@ class UserPrefsRepository(private val context: Context) {
 
     suspend fun setDisableLinkPreviews(disabled: Boolean) {
         context.dataStore.edit { it[Keys.DISABLE_LINK_PREVIEWS] = disabled }
+    }
+
+    suspend fun setMessageStarred(msgId: String, starred: Boolean) {
+        if (msgId.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val set = decodeStringSet(prefs[Keys.STARRED_MSGS_JSON]).toMutableSet()
+            if (starred) set.add(msgId) else set.remove(msgId)
+            prefs[Keys.STARRED_MSGS_JSON] = encodeStringSet(set)
+        }
+    }
+
+    suspend fun replaceFavouriteChats(jids: Set<String>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.FAVOURITE_CHATS_JSON] = encodeStringSet(jids)
+        }
     }
 
     private fun decodeStringMap(raw: String?): Map<String, String> {

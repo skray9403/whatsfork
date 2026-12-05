@@ -36,10 +36,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
@@ -62,6 +64,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -102,6 +105,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.RadioButton
@@ -160,6 +164,9 @@ fun ChatDetailScreen(
     onDeleteMessage: (String) -> Unit,
     onRevokeMessage: (String) -> Unit,
     onReactMessage: (String, String) -> Unit,
+    starredMessageIds: Set<String> = emptySet(),
+    onStarMessage: (MessageEntity, Boolean) -> Unit = { _, _ -> },
+    onVotePoll: (MessageEntity, List<String>) -> Unit = { _, _ -> },
     onTypingChange: (Boolean) -> Unit,
     onRetryUndecryptable: (MessageEntity) -> Unit,
     onOpenMedia: (MessageEntity) -> Unit,
@@ -182,6 +189,7 @@ fun ChatDetailScreen(
     var failedSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
+    var votingPollMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
@@ -565,6 +573,7 @@ fun ChatDetailScreen(
                                                 quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
                                                 showSenderName = chat?.isGroup == true,
                                                 isLatestOutgoing = isInLatestOutgoingCluster,
+                                                isStarred = (msg.serverMsgId ?: msg.clientMsgId) in starredMessageIds,
                                                 onBubbleTapOrLongPress = { selectedContextMsg = msg },
                                                 onFailedTap = { failedSheetMsg = msg },
                                                 onUndecryptableTap = { onRetryUndecryptable(msg) },
@@ -859,12 +868,17 @@ fun ChatDetailScreen(
 
         // M3 Expressive darkened-scrim long-press overlay with floating reaction bar + sharp bubble + M3E action card
         selectedContextMsg?.let { msg ->
+            val msgStarKey = msg.serverMsgId ?: msg.clientMsgId
+            val isStarred = msgStarKey in starredMessageIds
+            val isPoll = msg.mediaType == "poll" && !msg.isDeleted
             CascadingMessageContextMenu(
                 caption = msg.body.ifBlank { msg.mediaLabel ?: msg.fileName ?: "Message" },
                 fromMe = msg.fromMe,
                 timestampLabel = formatBubbleTime(msg.timestampMs),
                 canEdit = msg.fromMe && !msg.isDeleted && msg.mediaType == null,
                 canRevoke = msg.fromMe && !msg.isDeleted,
+                isStarred = isStarred,
+                canVotePoll = isPoll,
                 onDismiss = { selectedContextMsg = null },
                 onReply = {
                     editingMsg = null
@@ -875,6 +889,8 @@ fun ChatDetailScreen(
                     editingMsg = msg
                     draftText = msg.body
                 },
+                onToggleStar = { onStarMessage(msg, !isStarred) },
+                onVotePoll = { votingPollMsg = msg },
                 onReact = { emoji -> onReactMessage(msg.clientMsgId, emoji) },
                 onCopy = {
                     clipboard.setText(AnnotatedString(msg.body))
@@ -1045,6 +1061,68 @@ fun ChatDetailScreen(
         )
     }
 
+    votingPollMsg?.let { pollMsg ->
+        val parsedOptions = remember(pollMsg.clientMsgId) {
+            pollMsg.body.lines()
+                .map { it.trim() }
+                .filter { it.startsWith("• ") }
+                .map { it.removePrefix("• ").trim() }
+                .filter { it.isNotEmpty() }
+        }
+        val pollQuestion = remember(pollMsg.clientMsgId) {
+            pollMsg.body.lines().firstOrNull()?.trim()?.ifBlank { "Vote on poll" } ?: "Vote on poll"
+        }
+        var selectedOptions by remember(pollMsg.clientMsgId) { mutableStateOf(setOf<String>()) }
+        AlertDialog(
+            onDismissRequest = { votingPollMsg = null },
+            title = { Text(pollQuestion) },
+            text = {
+                if (parsedOptions.isEmpty()) {
+                    Text("No selectable options were found in this poll.")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        parsedOptions.forEach { option ->
+                            val checked = option in selectedOptions
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedOptions = if (checked) selectedOptions - option else selectedOptions + option
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
+                                        selectedOptions = if (isChecked) selectedOptions + option else selectedOptions - option
+                                    }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(option, style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = selectedOptions.isNotEmpty(),
+                    onClick = {
+                        val chosen = selectedOptions.toList()
+                        votingPollMsg = null
+                        onVotePoll(pollMsg, chosen)
+                    }
+                ) {
+                    Text("Vote")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { votingPollMsg = null }) { Text("Cancel") }
+            }
+        )
+    }
+
     failedSheetMsg?.let { failed ->
         ModalBottomSheet(onDismissRequest = { failedSheetMsg = null }) {
             Column(
@@ -1153,6 +1231,11 @@ fun ChatInfoScreen(
     onToggleChatLock: (Boolean) -> Unit = {},
     onToggleFavourite: (Boolean) -> Unit = {},
     onToggleStatusMute: (Boolean) -> Unit = {},
+    onClearChat: () -> Unit = {},
+    onEditGroupSubject: (String) -> Unit = {},
+    onEditGroupDescription: (String) -> Unit = {},
+    onCopyGroupInviteLink: () -> Unit = {},
+    onLeaveGroup: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1166,6 +1249,10 @@ fun ChatInfoScreen(
     val isArchived = chat?.isArchived == true
     LaunchedEffect(chat?.jid) { onRequestAvatar() }
     var showMediaVisDialog by remember { mutableStateOf(false) }
+    var confirmClearChat by remember { mutableStateOf(false) }
+    var confirmLeaveGroup by remember { mutableStateOf(false) }
+    var showEditSubjectDialog by remember { mutableStateOf(false) }
+    var showEditDescDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -1495,11 +1582,86 @@ fun ChatInfoScreen(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                         )
                         ChatInfoListRow(
+                            icon = Icons.Rounded.DeleteOutline,
+                            title = "Clear chat",
+                            isDestructive = true,
+                            onClick = { confirmClearChat = true }
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        ChatInfoListRow(
                             icon = Icons.Outlined.Block,
                             title = if (isBlocked) "Unblock contact" else "Block contact",
                             isDestructive = !isBlocked,
                             onClick = { onToggleBlock(!isBlocked) }
                         )
+                    }
+                }
+
+                if (chat?.isGroup == true || chat?.jid?.endsWith("@g.us") == true) {
+                    Text(
+                        text = "GROUP MANAGEMENT",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 6.dp)
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Column {
+                            ChatInfoListRow(
+                                icon = Icons.Outlined.Edit,
+                                title = "Edit group name",
+                                trailing = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                onClick = { showEditSubjectDialog = true }
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
+                            ChatInfoListRow(
+                                icon = Icons.Rounded.Description,
+                                title = "Edit group description",
+                                trailing = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                onClick = { showEditDescDialog = true }
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
+                            ChatInfoListRow(
+                                icon = Icons.Rounded.Link,
+                                title = "Copy invite link",
+                                onClick = onCopyGroupInviteLink
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
+                            ChatInfoListRow(
+                                icon = Icons.AutoMirrored.Rounded.ExitToApp,
+                                title = "Leave group",
+                                isDestructive = true,
+                                onClick = { confirmLeaveGroup = true }
+                            )
+                        }
                     }
                 }
             }
@@ -1695,6 +1857,104 @@ fun ChatInfoScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showMediaVisDialog = false }) { Text("Close") }
+            }
+        )
+    }
+    if (confirmClearChat) {
+        AlertDialog(
+            onDismissRequest = { confirmClearChat = false },
+            title = { Text("Clear this chat?") },
+            text = { Text("Messages in this conversation will be cleared locally and synced to your linked devices.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearChat = false
+                    onClearChat()
+                }) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearChat = false }) { Text("Cancel") }
+            }
+        )
+    }
+    if (confirmLeaveGroup) {
+        AlertDialog(
+            onDismissRequest = { confirmLeaveGroup = false },
+            title = { Text("Leave group?") },
+            text = { Text("You will stop receiving new messages from this group.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLeaveGroup = false
+                    onLeaveGroup()
+                }) {
+                    Text("Leave", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLeaveGroup = false }) { Text("Cancel") }
+            }
+        )
+    }
+    if (showEditSubjectDialog) {
+        var subjectInput by remember(displayName) { mutableStateOf(displayName) }
+        AlertDialog(
+            onDismissRequest = { showEditSubjectDialog = false },
+            title = { Text("Edit group name") },
+            text = {
+                OutlinedTextField(
+                    value = subjectInput,
+                    onValueChange = { subjectInput = it },
+                    label = { Text("Group name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = subjectInput.isNotBlank(),
+                    onClick = {
+                        val next = subjectInput.trim()
+                        showEditSubjectDialog = false
+                        onEditGroupSubject(next)
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditSubjectDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+    if (showEditDescDialog) {
+        var descInput by remember(groupInfo?.description) { mutableStateOf(groupInfo?.description.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { showEditDescDialog = false },
+            title = { Text("Edit group description") },
+            text = {
+                OutlinedTextField(
+                    value = descInput,
+                    onValueChange = { descInput = it },
+                    label = { Text("Description") },
+                    minLines = 2,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val next = descInput.trim()
+                        showEditDescDialog = false
+                        onEditGroupDescription(next)
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditDescDialog = false }) { Text("Cancel") }
             }
         )
     }

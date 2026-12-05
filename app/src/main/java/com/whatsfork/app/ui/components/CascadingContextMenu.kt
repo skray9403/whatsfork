@@ -30,6 +30,9 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.rounded.Poll
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -69,9 +72,13 @@ fun CascadingMessageContextMenu(
     timestampLabel: String = "",
     canEdit: Boolean = false,
     canRevoke: Boolean = false,
+    isStarred: Boolean = false,
+    canVotePoll: Boolean = false,
     onDismiss: () -> Unit,
     onReply: () -> Unit = {},
     onEdit: () -> Unit = {},
+    onToggleStar: (() -> Unit)? = null,
+    onVotePoll: (() -> Unit)? = null,
     onReact: (String) -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
@@ -253,6 +260,26 @@ fun CascadingMessageContextMenu(
                             onDismiss()
                         }
                     )
+                    if (canVotePoll && onVotePoll != null) {
+                        ContextMenuRow(
+                            icon = Icons.Rounded.Poll,
+                            label = "Vote on poll",
+                            onClick = {
+                                onVotePoll()
+                                onDismiss()
+                            }
+                        )
+                    }
+                    if (onToggleStar != null) {
+                        ContextMenuRow(
+                            icon = if (isStarred) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+                            label = if (isStarred) "Unstar" else "Star",
+                            onClick = {
+                                onToggleStar()
+                                onDismiss()
+                            }
+                        )
+                    }
                     ContextMenuRow(
                         icon = Icons.Outlined.ContentCopy,
                         label = "Copy",

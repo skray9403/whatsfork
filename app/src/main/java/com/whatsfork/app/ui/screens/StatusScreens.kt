@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,10 +93,12 @@ fun StatusRoot(
     onOpenStatus: (StatusEntity) -> Unit,
     onCreateStatus: () -> Unit = {},
     onRefreshChannels: () -> Unit = {},
+    onJoinChannel: (String) -> Unit = {},
     onOpenChannel: (ChannelInfo) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val semantics = LocalWhatsForkSemantics.current
+    var showJoinChannelDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -105,23 +109,32 @@ fun StatusRoot(
             title = "Updates",
             containerColor = MaterialTheme.colorScheme.surface,
             trailingContent = {
-                if (isLoadingChannels) {
-                    Box(
-                        modifier = Modifier.padding(end = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp
-                        )
-                    }
-                } else {
-                    IconButton(onClick = onRefreshChannels) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showJoinChannelDialog = true }) {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh channels",
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Follow channel by link",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    if (isLoadingChannels) {
+                        Box(
+                            modifier = Modifier.padding(end = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = onRefreshChannels) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh channels",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -443,6 +456,45 @@ fun StatusRoot(
             }
         }
     }
+
+    if (showJoinChannelDialog) {
+        var inviteInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showJoinChannelDialog = false },
+            title = { Text("Follow channel") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Paste a WhatsApp channel link or invite code to follow it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = inviteInput,
+                        onValueChange = { inviteInput = it },
+                        label = { Text("Channel link or invite code") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = inviteInput.isNotBlank(),
+                    onClick = {
+                        val cleaned = inviteInput.trim()
+                        showJoinChannelDialog = false
+                        onJoinChannel(cleaned)
+                    }
+                ) {
+                    Text("Follow")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showJoinChannelDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -581,17 +633,24 @@ fun StatusViewerOverlay(
 fun StatusComposerScreen(
     onPostTextStatus: (String) -> Unit,
     onPostImageStatus: (Uri, String) -> Unit,
+    onPostVideoStatus: (Uri, String) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var text by remember { mutableStateOf("") }
-    var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedMediaUri by remember { mutableStateOf<Uri?>(null) }
+    val isVideo = remember(selectedMediaUri) {
+        selectedMediaUri?.let { uri ->
+            context.contentResolver.getType(uri)?.startsWith("video/") == true
+        } == true
+    }
 
-    val imagePicker = rememberLauncherForActivityResult(
+    val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            selectedImageUri = uri
+            selectedMediaUri = uri
         }
     }
 
@@ -612,41 +671,86 @@ fun StatusComposerScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (selectedImageUri != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(240.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                ) {
-                    AsyncImage(
-                        model = selectedImageUri,
-                        contentDescription = "Selected status photo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+            if (selectedMediaUri != null) {
+                if (isVideo) {
                     Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(10.dp),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                        onClick = { selectedImageUri = null }
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Remove photo",
-                            modifier = Modifier.padding(8.dp).size(18.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier.size(44.dp),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Videocam,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Video attached",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Ready to upload as a video status",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { selectedMediaUri = null }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Remove video")
+                            }
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(240.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    ) {
+                        AsyncImage(
+                            model = selectedMediaUri,
+                            contentDescription = "Selected status photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(10.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            onClick = { selectedMediaUri = null }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Remove media",
+                                modifier = Modifier.padding(8.dp).size(18.dp)
+                            )
+                        }
                     }
                 }
             }
 
             FilledTonalButton(
                 onClick = {
-                    imagePicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    mediaPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                     )
                 },
                 shape = CircleShape,
@@ -654,28 +758,36 @@ fun StatusComposerScreen(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
             ) {
-                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(20.dp))
+                Icon(
+                    imageVector = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.Image,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
                 Spacer(Modifier.width(8.dp))
-                Text(if (selectedImageUri == null) "Attach a photo" else "Change photo")
+                Text(if (selectedMediaUri == null) "Attach photo or video" else "Change media")
             }
 
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
                 label = {
-                    Text(if (selectedImageUri == null) "Share a status update" else "Add a caption (optional)")
+                    Text(if (selectedMediaUri == null) "Share a status update" else "Add a caption (optional)")
                 },
                 minLines = 3,
                 maxLines = 6,
                 modifier = Modifier.fillMaxWidth()
             )
 
-            val canPost = selectedImageUri != null || text.isNotBlank()
+            val canPost = selectedMediaUri != null || text.isNotBlank()
             Button(
                 onClick = {
-                    val img = selectedImageUri
-                    if (img != null) {
-                        onPostImageStatus(img, text.trim())
+                    val media = selectedMediaUri
+                    if (media != null) {
+                        if (isVideo) {
+                            onPostVideoStatus(media, text.trim())
+                        } else {
+                            onPostImageStatus(media, text.trim())
+                        }
                     } else if (text.isNotBlank()) {
                         onPostTextStatus(text.trim())
                     }
@@ -686,7 +798,13 @@ fun StatusComposerScreen(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
             ) {
-                Text(if (selectedImageUri != null) "Post Photo Status" else "Post Text Status")
+                Text(
+                    when {
+                        selectedMediaUri != null && isVideo -> "Post Video Status"
+                        selectedMediaUri != null -> "Post Photo Status"
+                        else -> "Post Text Status"
+                    }
+                )
             }
         }
     }
@@ -700,6 +818,7 @@ fun ChannelDetailScreen(
     onRefresh: () -> Unit,
     onToggleMute: (Boolean) -> Unit,
     onUnfollow: () -> Unit,
+    onReactPost: (Long, String) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -813,7 +932,8 @@ fun ChannelDetailScreen(
                                     items(msg.reactions) { rxn ->
                                         Surface(
                                             shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            onClick = { onReactPost(msg.serverId, rxn.emoji) }
                                         ) {
                                             Text(
                                                 text = "${rxn.emoji} ${formatCompactCount(rxn.count)}",
@@ -822,6 +942,24 @@ fun ChannelDetailScreen(
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                             )
                                         }
+                                    }
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                listOf("👍", "❤️", "😂", "😮", "🔥").forEach { emoji ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                                        onClick = { onReactPost(msg.serverId, emoji) }
+                                    ) {
+                                        Text(
+                                            text = emoji,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
                                     }
                                 }
                             }

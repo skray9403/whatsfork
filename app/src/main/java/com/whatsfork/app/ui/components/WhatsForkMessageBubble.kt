@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneMissed
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
@@ -72,6 +73,7 @@ fun WhatsForkMessageBubble(
     quotedMessage: MessageEntity? = null,
     showSenderName: Boolean = false,
     isLatestOutgoing: Boolean = false,
+    isStarred: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val semantics = LocalWhatsForkSemantics.current
@@ -333,16 +335,31 @@ fun WhatsForkMessageBubble(
                     )
                 }
 
-                if (message.isEdited) {
-                    Text(
-                        text = "Edited",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontStyle = FontStyle.Italic,
-                        color = contentColor.copy(alpha = 0.72f),
+                if (isStarred || message.isEdited) {
+                    Row(
                         modifier = Modifier
                             .align(Alignment.End)
-                            .padding(top = 2.dp)
-                    )
+                            .padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isStarred) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = "Starred",
+                                tint = contentColor.copy(alpha = 0.75f),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        if (message.isEdited) {
+                            Text(
+                                text = "Edited",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontStyle = FontStyle.Italic,
+                                color = contentColor.copy(alpha = 0.72f)
+                            )
+                        }
+                    }
                 }
             }
         }

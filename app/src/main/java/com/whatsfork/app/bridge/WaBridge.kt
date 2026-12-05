@@ -180,6 +180,48 @@ sealed interface WaEvent {
         val pinned: Boolean
     ) : WaEvent
 
+    data class ChatLockUpdate(
+        val chatJid: String,
+        val locked: Boolean
+    ) : WaEvent
+
+    data class StatusMuteUpdate(
+        val chatJid: String,
+        val muted: Boolean
+    ) : WaEvent
+
+    data class DeleteChatUpdate(
+        val chatJid: String
+    ) : WaEvent
+
+    data class ClearChatUpdate(
+        val chatJid: String
+    ) : WaEvent
+
+    data class DeleteMessageForMeUpdate(
+        val chatJid: String,
+        val msgId: String
+    ) : WaEvent
+
+    data class MarkReadUpdate(
+        val chatJid: String,
+        val read: Boolean
+    ) : WaEvent
+
+    data class StarUpdate(
+        val chatJid: String,
+        val msgId: String,
+        val starred: Boolean
+    ) : WaEvent
+
+    data class FavoritesUpdate(
+        val jids: Set<String>
+    ) : WaEvent
+
+    data class DisableLinkPreviewsUpdate(
+        val disabled: Boolean
+    ) : WaEvent
+
     data class ReceiptUpdate(
         val chatJid: String,
         val msgIds: List<String>,
@@ -454,6 +496,48 @@ class RustWaBridgeClient : WaBridge {
                 "PIN_UPDATE" -> WaEvent.PinUpdate(
                     chatJid = payload.optString("chatJid"),
                     pinned = payload.optBoolean("pinned")
+                )
+                "CHAT_LOCK_UPDATE" -> WaEvent.ChatLockUpdate(
+                    chatJid = payload.optString("chatJid"),
+                    locked = payload.optBoolean("locked")
+                )
+                "STATUS_MUTE_UPDATE" -> WaEvent.StatusMuteUpdate(
+                    chatJid = payload.optString("chatJid"),
+                    muted = payload.optBoolean("muted")
+                )
+                "DELETE_CHAT_UPDATE" -> WaEvent.DeleteChatUpdate(
+                    chatJid = payload.optString("chatJid")
+                )
+                "CLEAR_CHAT_UPDATE" -> WaEvent.ClearChatUpdate(
+                    chatJid = payload.optString("chatJid")
+                )
+                "DELETE_MSG_FOR_ME_UPDATE" -> WaEvent.DeleteMessageForMeUpdate(
+                    chatJid = payload.optString("chatJid"),
+                    msgId = payload.optString("msgId")
+                )
+                "MARK_READ_UPDATE" -> WaEvent.MarkReadUpdate(
+                    chatJid = payload.optString("chatJid"),
+                    read = payload.optBoolean("read", true)
+                )
+                "STAR_UPDATE" -> WaEvent.StarUpdate(
+                    chatJid = payload.optString("chatJid"),
+                    msgId = payload.optString("msgId"),
+                    starred = payload.optBoolean("starred", false)
+                )
+                "FAVORITES_UPDATE" -> {
+                    val arr = payload.optJSONArray("jids")
+                    val jids = buildSet {
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val v = arr.optString(i)
+                                if (v.isNotBlank()) add(v)
+                            }
+                        }
+                    }
+                    WaEvent.FavoritesUpdate(jids = jids)
+                }
+                "DISABLE_LINK_PREVIEWS_UPDATE" -> WaEvent.DisableLinkPreviewsUpdate(
+                    disabled = payload.optBoolean("disabled", false)
                 )
                 "CALL_OFFER" -> WaEvent.IncomingCall(
                     callId = payload.optString("callId"),

@@ -123,6 +123,24 @@ pub struct BridgeCommand {
     pub recipients: Option<Vec<String>>,
     #[serde(default)]
     pub count: Option<u32>,
+    #[serde(default)]
+    pub starred: Option<bool>,
+    #[serde(default)]
+    pub read: Option<bool>,
+    #[serde(default)]
+    pub label_id: Option<String>,
+    #[serde(default)]
+    pub label_name: Option<String>,
+    #[serde(default)]
+    pub label_color: Option<i32>,
+    #[serde(default)]
+    pub associated: Option<bool>,
+    #[serde(default)]
+    pub server_id: Option<u64>,
+    #[serde(default)]
+    pub invite_code: Option<String>,
+    #[serde(default)]
+    pub sender_jid: Option<String>,
 }
 
 fn generate_message_secret() -> Vec<u8> {
@@ -616,6 +634,83 @@ impl EventHandler for WorkerEventHandler {
                         "chatJid": u.jid.to_string(),
                         "pinned": u.action.pinned.unwrap_or(false),
                     }),
+                );
+            }
+            Event::LockChatUpdate(u) => {
+                self.emit(
+                    "CHAT_LOCK_UPDATE",
+                    json!({
+                        "chatJid": u.jid.to_string(),
+                        "locked": u.action.locked.unwrap_or(false),
+                    }),
+                );
+            }
+            Event::UserStatusMuteUpdate(u) => {
+                self.emit(
+                    "STATUS_MUTE_UPDATE",
+                    json!({
+                        "chatJid": u.jid.to_string(),
+                        "muted": u.muted,
+                    }),
+                );
+            }
+            Event::DeleteChatUpdate(u) => {
+                self.emit(
+                    "DELETE_CHAT_UPDATE",
+                    json!({
+                        "chatJid": u.jid.to_string(),
+                    }),
+                );
+            }
+            Event::ClearChatUpdate(u) => {
+                self.emit(
+                    "CLEAR_CHAT_UPDATE",
+                    json!({
+                        "chatJid": u.jid.to_string(),
+                    }),
+                );
+            }
+            Event::DeleteMessageForMeUpdate(u) => {
+                self.emit(
+                    "DELETE_MSG_FOR_ME_UPDATE",
+                    json!({
+                        "chatJid": u.chat_jid.to_string(),
+                        "msgId": u.message_id,
+                    }),
+                );
+            }
+            Event::MarkChatAsReadUpdate(u) => {
+                self.emit(
+                    "MARK_READ_UPDATE",
+                    json!({
+                        "chatJid": u.jid.to_string(),
+                        "read": u.action.read.unwrap_or(true),
+                    }),
+                );
+            }
+            Event::StarUpdate(u) => {
+                self.emit(
+                    "STAR_UPDATE",
+                    json!({
+                        "chatJid": u.chat_jid.to_string(),
+                        "msgId": u.message_id,
+                        "starred": u.action.starred.unwrap_or(false),
+                    }),
+                );
+            }
+            Event::FavoritesUpdate(u) => {
+                let jids: Vec<String> = u
+                    .action
+                    .favorites
+                    .iter()
+                    .filter_map(|f| f.id.clone())
+                    .collect();
+                self.emit("FAVORITES_UPDATE", json!({ "jids": jids }));
+            }
+            Event::DisableLinkPreviewsUpdate(u) => {
+                self.emit(
+                    "DISABLE_LINK_PREVIEWS_UPDATE",
+                    json!({ "disabled": u.previews_disabled }),
                 );
             }
             Event::ContactUpdate(u) => {
@@ -1713,6 +1808,317 @@ impl BridgeRuntime {
                         .map_err(|e| anyhow!("leave channel failed: {e}"))?;
                     Ok(serde_json::to_vec(&json!({ "ok": true }))?)
                 }
+                "DELETE_CHAT" => {
+                    let raw = cmd.chat_jid.as_deref().context("DELETE_CHAT requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid")?;
+                    client
+                        .chat_actions()
+                        .delete_chat(&jid, false, None)
+                        .await
+                        .map_err(|e| anyhow!("delete_chat failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "CLEAR_CHAT" => {
+                    let raw = cmd.chat_jid.as_deref().context("CLEAR_CHAT requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid")?;
+                    client
+                        .chat_actions()
+                        .clear_chat_with_options(&jid, whatsapp_rust::ClearChatOptions::default(), None)
+                        .await
+                        .map_err(|e| anyhow!("clear_chat failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "DELETE_MESSAGE_FOR_ME" => {
+                    let raw = cmd.chat_jid.as_deref().context("DELETE_MESSAGE_FOR_ME requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid")?;
+                    let target_id = cmd.target_msg_id.as_deref().context("DELETE_MESSAGE_FOR_ME requires targetMsgId")?;
+                    let from_me = cmd.target_from_me.unwrap_or(true);
+                    let sender_parsed: Option<Jid> = cmd.sender_jid.as_deref().and_then(|x| x.parse::<Jid>().ok());
+                    let msg_ref = whatsapp_rust::MessageRef::new(
+                        &jid,
+                        whatsapp_rust::MessageId::new(target_id).map_err(|e| anyhow!("invalid msgId: {e}"))?,
+                        sender_parsed.as_ref(),
+                        from_me,
+                    ).map_err(|e| anyhow!("invalid msgRef: {e}"))?;
+                    client
+                        .chat_actions()
+                        .delete_message_for_me(&msg_ref, false, None)
+                        .await
+                        .map_err(|e| anyhow!("delete_message_for_me failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "MARK_CHAT_READ_STATE" => {
+                    let raw = cmd.chat_jid.as_deref().context("MARK_CHAT_READ_STATE requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid")?;
+                    let read = cmd.read.unwrap_or(true);
+                    client
+                        .chat_actions()
+                        .mark_chat_as_read(&jid, read, None)
+                        .await
+                        .map_err(|e| anyhow!("mark_chat_as_read failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "STAR_MESSAGE" => {
+                    let raw = cmd.chat_jid.as_deref().context("STAR_MESSAGE requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid")?;
+                    let target_id = cmd.target_msg_id.as_deref().context("STAR_MESSAGE requires targetMsgId")?;
+                    let from_me = cmd.target_from_me.unwrap_or(false);
+                    let sender_parsed: Option<Jid> = cmd.sender_jid.as_deref().and_then(|x| x.parse::<Jid>().ok());
+                    let msg_ref = whatsapp_rust::MessageRef::new(
+                        &jid,
+                        whatsapp_rust::MessageId::new(target_id).map_err(|e| anyhow!("invalid msgId: {e}"))?,
+                        sender_parsed.as_ref(),
+                        from_me,
+                    ).map_err(|e| anyhow!("invalid msgRef: {e}"))?;
+                    if cmd.starred.unwrap_or(true) {
+                        client
+                            .chat_actions()
+                            .star_message(&msg_ref)
+                            .await
+                            .map_err(|e| anyhow!("star_message failed: {e}"))?;
+                    } else {
+                        client
+                            .chat_actions()
+                            .unstar_message(&msg_ref)
+                            .await
+                            .map_err(|e| anyhow!("unstar_message failed: {e}"))?;
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "CREATE_LABEL" => {
+                    let lid = cmd.label_id.as_deref().context("CREATE_LABEL requires labelId")?;
+                    let name = cmd.label_name.as_deref().context("CREATE_LABEL requires labelName")?;
+                    let color = cmd.label_color.unwrap_or(0);
+                    client
+                        .labels()
+                        .create_label(lid, name, color)
+                        .await
+                        .map_err(|e| anyhow!("create_label failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "DELETE_LABEL" => {
+                    let lid = cmd.label_id.as_deref().context("DELETE_LABEL requires labelId")?;
+                    client
+                        .labels()
+                        .delete_label(lid)
+                        .await
+                        .map_err(|e| anyhow!("delete_label failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "SET_CHAT_LABEL" => {
+                    let lid = cmd.label_id.as_deref().context("SET_CHAT_LABEL requires labelId")?;
+                    let raw = cmd.chat_jid.as_deref().context("SET_CHAT_LABEL requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid")?;
+                    if cmd.associated.unwrap_or(true) {
+                        client
+                            .labels()
+                            .add_chat_label(lid, &jid)
+                            .await
+                            .map_err(|e| anyhow!("add_chat_label failed: {e}"))?;
+                    } else {
+                        client
+                            .labels()
+                            .remove_chat_label(lid, &jid)
+                            .await
+                            .map_err(|e| anyhow!("remove_chat_label failed: {e}"))?;
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "SET_GROUP_EPHEMERAL" => {
+                    let raw = cmd.chat_jid.as_deref().context("SET_GROUP_EPHEMERAL requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid")?;
+                    let exp = cmd.expiration_sec.unwrap_or(0);
+                    client
+                        .groups()
+                        .set_ephemeral(jid, exp)
+                        .await
+                        .map_err(|e| anyhow!("set_ephemeral failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "VOTE_POLL" => {
+                    let raw = cmd.chat_jid.as_deref().context("VOTE_POLL requires chatJid")?;
+                    let chat_jid: Jid = raw.parse().context("invalid chatJid")?;
+                    let target_id = cmd.target_msg_id.as_deref().context("VOTE_POLL requires targetMsgId")?;
+                    let options = cmd.poll_options.unwrap_or_default();
+                    let raw_proto = cmd.raw_proto_b64.as_deref().context("VOTE_POLL requires rawProtoBase64")?;
+                    let proto_bytes = base64::engine::general_purpose::STANDARD
+                        .decode(raw_proto)
+                        .context("invalid rawProtoBase64")?;
+                    let mut slice = proto_bytes.as_slice();
+                    let wa_msg = wa::Message::decode(&mut slice).context("decode poll proto")?;
+                    let secret = wa_msg
+                        .message_context_info
+                        .as_option()
+                        .and_then(|c| c.message_secret.as_deref())
+                        .filter(|b| b.len() == 32)
+                        .context("poll message missing 32-byte message_secret")?;
+                    let creator_jid: Jid = cmd
+                        .sender_jid
+                        .as_deref()
+                        .filter(|x| !x.is_empty() && *x != "me")
+                        .and_then(|x| x.parse::<Jid>().ok())
+                        .or_else(|| client.pn().map(|j| j.to_non_ad()))
+                        .unwrap_or_else(|| chat_jid.clone());
+                    let resp = client
+                        .polls()
+                        .vote_raw(chat_jid, target_id, &creator_jid, &secret, &options)
+                        .await
+                        .map_err(|e| anyhow!("poll vote failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "serverId": resp.message_id.to_string(),
+                    }))?)
+                }
+                "REACT_CHANNEL_POST" => {
+                    let raw = cmd.chat_jid.as_deref().context("REACT_CHANNEL_POST requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid channel JID")?;
+                    let sid = cmd.server_id.context("REACT_CHANNEL_POST requires serverId")?;
+                    let emoji = cmd.reaction_emoji.as_deref().or(cmd.text.as_deref()).unwrap_or("");
+                    client
+                        .newsletter()
+                        .send_reaction_raw(&jid, sid, emoji)
+                        .await
+                        .map_err(|e| anyhow!("channel reaction failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "JOIN_CHANNEL_BY_INVITE" => {
+                    let raw_code = cmd.invite_code.as_deref().context("JOIN_CHANNEL_BY_INVITE requires inviteCode")?;
+                    let code = raw_code
+                        .trim()
+                        .trim_end_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(raw_code.trim());
+                    let meta = client
+                        .newsletter()
+                        .get_metadata_by_invite(code)
+                        .await
+                        .map_err(|e| anyhow!("channel lookup failed: {e}"))?;
+                    let joined = client
+                        .newsletter()
+                        .join(&meta.jid)
+                        .await
+                        .map_err(|e| anyhow!("join channel failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "jid": joined.jid.to_string(),
+                        "name": joined.name,
+                        "description": joined.description.unwrap_or_default(),
+                        "subscriberCount": joined.subscriber_count,
+                    }))?)
+                }
+                "GROUP_SET_SUBJECT" => {
+                    let raw = cmd.chat_jid.as_deref().context("GROUP_SET_SUBJECT requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid group JID")?;
+                    let subj_text = cmd.text.as_deref().context("GROUP_SET_SUBJECT requires text")?;
+                    let subj = whatsapp_rust::GroupSubject::new(subj_text.to_string())
+                        .map_err(|e| anyhow!("invalid group subject: {e}"))?;
+                    client
+                        .groups()
+                        .set_subject(jid, subj)
+                        .await
+                        .map_err(|e| anyhow!("set_subject failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "GROUP_SET_DESCRIPTION" => {
+                    let raw = cmd.chat_jid.as_deref().context("GROUP_SET_DESCRIPTION requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid group JID")?;
+                    let desc_text = cmd.text.as_deref().unwrap_or("").trim();
+                    let desc = if desc_text.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            whatsapp_rust::GroupDescription::new(desc_text.to_string())
+                                .map_err(|e| anyhow!("invalid group description: {e}"))?,
+                        )
+                    };
+                    client
+                        .groups()
+                        .set_description(jid, desc, whatsapp_rust::PreviousDescription::Absent)
+                        .await
+                        .map_err(|e| anyhow!("set_description failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "GROUP_LEAVE" => {
+                    let raw = cmd.chat_jid.as_deref().context("GROUP_LEAVE requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid group JID")?;
+                    client
+                        .groups()
+                        .leave(jid)
+                        .await
+                        .map_err(|e| anyhow!("group leave failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "GROUP_GET_INVITE_LINK" => {
+                    let raw = cmd.chat_jid.as_deref().context("GROUP_GET_INVITE_LINK requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid group JID")?;
+                    let link = client
+                        .groups()
+                        .get_invite_link(jid, false)
+                        .await
+                        .map_err(|e| anyhow!("get_invite_link failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true, "inviteLink": link }))?)
+                }
+                "GROUP_JOIN_INVITE" => {
+                    let code = cmd.invite_code.as_deref().context("GROUP_JOIN_INVITE requires inviteCode")?;
+                    let res = client
+                        .groups()
+                        .join_with_invite_code(code)
+                        .await
+                        .map_err(|e| anyhow!("join group failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true, "jid": res.group_jid().to_string() }))?)
+                }
+                "POST_VIDEO_STATUS" => {
+                    let path = cmd
+                        .file_path
+                        .as_deref()
+                        .context("POST_VIDEO_STATUS requires filePath")?;
+                    let bytes = tokio::fs::read(path)
+                        .await
+                        .with_context(|| format!("failed reading video status {path}"))?;
+                    let thumb = cmd
+                        .jpeg_thumb_base64
+                        .as_deref()
+                        .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+                        .unwrap_or_default();
+                    let upload = client
+                        .upload(bytes, MediaType::Video, UploadOptions::default())
+                        .await
+                        .map_err(|e| anyhow!("status video upload failed: {e}"))?;
+                    let mut recipient_jids: Vec<Jid> = cmd
+                        .recipients
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|s| s.parse::<Jid>().ok())
+                        .collect();
+                    if recipient_jids.is_empty() {
+                        if let Ok(map) = contacts_ref.lock() {
+                            for k in map.keys() {
+                                if !k.ends_with("@g.us") && !k.ends_with("@newsletter") && k != "status@broadcast" {
+                                    if let Ok(j) = k.parse::<Jid>() {
+                                        recipient_jids.push(j);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let resp = client
+                        .status()
+                        .send_video(
+                            upload,
+                            thumb,
+                            cmd.duration_sec.unwrap_or(5),
+                            cmd.caption.as_deref().filter(|s| !s.is_empty()),
+                            &recipient_jids,
+                            StatusSendOptions::default(),
+                        )
+                        .await
+                        .map_err(|e| anyhow!("status send_video failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "serverId": resp.message_id.to_string(),
+                    }))?)
+                }
                 other => bail!("unsupported bridge command: {other}"),
             }
         })
@@ -1728,6 +2134,30 @@ mod tests {
         let rt = BridgeRuntime::new().unwrap();
         let err = rt.send_command(br#"{"type":"DOES_NOT_EXIST"}"#).unwrap_err();
         assert!(err.to_string().contains("bridge not initialized"));
+    }
+
+    #[test]
+    fn v8_sync_and_interactive_commands_deserialize() {
+        let star: BridgeCommand = serde_json::from_str(
+            r#"{"type":"STAR_MESSAGE","chatJid":"123@s.whatsapp.net","targetMsgId":"M1","starred":true,"fromMe":false}"#,
+        )
+        .unwrap();
+        assert_eq!(star.kind, "STAR_MESSAGE");
+        assert_eq!(star.starred, Some(true));
+
+        let lbl: BridgeCommand = serde_json::from_str(
+            r#"{"type":"SET_CHAT_LABEL","labelId":"work","chatJid":"123@s.whatsapp.net","associated":true}"#,
+        )
+        .unwrap();
+        assert_eq!(lbl.kind, "SET_CHAT_LABEL");
+        assert_eq!(lbl.label_id.as_deref(), Some("work"));
+
+        let rxn: BridgeCommand = serde_json::from_str(
+            r#"{"type":"REACT_CHANNEL_POST","chatJid":"120363@newsletter","serverId":42,"emoji":"🔥"}"#,
+        )
+        .unwrap();
+        assert_eq!(rxn.kind, "REACT_CHANNEL_POST");
+        assert_eq!(rxn.server_id, Some(42));
     }
 
     #[test]

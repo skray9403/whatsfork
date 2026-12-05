@@ -1,6 +1,9 @@
 package com.whatsfork.app.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.webkit.MimeTypeMap
 import android.widget.Toast
@@ -47,6 +50,7 @@ import com.whatsfork.app.bridge.WaGroupInfo
 import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.db.StatusEntity
 import java.io.File
+import com.whatsfork.app.data.preferences.DisappearingTimer
 import com.whatsfork.app.data.preferences.UserPreferences
 import com.whatsfork.app.ui.components.RootTab
 import com.whatsfork.app.ui.components.WhatsForkDockSpecs
@@ -466,6 +470,25 @@ fun WhatsForkApp(
                                                     onReactMessage = { id, emoji ->
                                                         scope.launch { app.syncRepository.reactToMessage(selectedJid, id, emoji) }
                                                     },
+                                                    starredMessageIds = prefs.starredMessageIds,
+                                                    onStarMessage = { m, starred ->
+                                                        scope.launch {
+                                                            val res = app.syncRepository.starMessage(m, starred)
+                                                            val msg = if (res.isSuccess) {
+                                                                if (starred) "Message starred" else "Message unstarred"
+                                                            } else {
+                                                                "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                                            }
+                                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    },
+                                                    onVotePoll = { m, selected ->
+                                                        scope.launch {
+                                                            val res = app.syncRepository.votePoll(m, selected)
+                                                            val msg = if (res.isSuccess) "Vote submitted" else "Vote failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    },
                                                     onTypingChange = { composing ->
                                                         scope.launch { app.syncRepository.sendTyping(selectedJid, composing) }
                                                     },
@@ -528,6 +551,25 @@ fun WhatsForkApp(
                                     },
                                     onReactMessage = { id, emoji ->
                                         scope.launch { app.syncRepository.reactToMessage(route.chatJid, id, emoji) }
+                                    },
+                                    starredMessageIds = prefs.starredMessageIds,
+                                    onStarMessage = { m, starred ->
+                                        scope.launch {
+                                            val res = app.syncRepository.starMessage(m, starred)
+                                            val msg = if (res.isSuccess) {
+                                                if (starred) "Message starred" else "Message unstarred"
+                                            } else {
+                                                "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onVotePoll = { m, selected ->
+                                        scope.launch {
+                                            val res = app.syncRepository.votePoll(m, selected)
+                                            val msg = if (res.isSuccess) "Vote submitted" else "Vote failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
                                     },
                                     onTypingChange = { composing ->
                                         scope.launch { app.syncRepository.sendTyping(route.chatJid, composing) }
@@ -599,6 +641,55 @@ fun WhatsForkApp(
                                             app.syncRepository.setStatusMutedRemote(route.chatJid, muted)
                                         }
                                     },
+                                    onClearChat = {
+                                        scope.launch {
+                                            val res = app.syncRepository.clearChat(route.chatJid)
+                                            val msg = if (res.isSuccess) "Chat cleared" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onEditGroupSubject = { subject ->
+                                        scope.launch {
+                                            val res = app.syncRepository.setGroupSubject(route.chatJid, subject)
+                                            val msg = if (res.isSuccess) "Group name updated" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            if (res.isSuccess) {
+                                                groupInfo = app.syncRepository.fetchGroupInfo(route.chatJid)
+                                            }
+                                        }
+                                    },
+                                    onEditGroupDescription = { desc ->
+                                        scope.launch {
+                                            val res = app.syncRepository.setGroupDescription(route.chatJid, desc)
+                                            val msg = if (res.isSuccess) "Group description updated" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            if (res.isSuccess) {
+                                                groupInfo = app.syncRepository.fetchGroupInfo(route.chatJid)
+                                            }
+                                        }
+                                    },
+                                    onCopyGroupInviteLink = {
+                                        scope.launch {
+                                            val res = app.syncRepository.getGroupInviteLink(route.chatJid)
+                                            res.onSuccess { link ->
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                cm?.setPrimaryClip(ClipData.newPlainText("Group invite link", link))
+                                                Toast.makeText(context, "Invite link copied", Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, "Failed: ${err.message ?: "error"}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    onLeaveGroup = {
+                                        scope.launch {
+                                            val res = app.syncRepository.leaveGroup(route.chatJid)
+                                            val msg = if (res.isSuccess) "Left group" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            if (res.isSuccess && backStack.size > 1) {
+                                                backStack.removeAt(backStack.lastIndex)
+                                            }
+                                        }
+                                    },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                             }
@@ -659,7 +750,25 @@ fun WhatsForkApp(
                                     chatTitle = title,
                                     currentTimer = prefs.effectiveDisappearingTimer(route.chatJid),
                                     onSelectTimer = { timer ->
-                                        scope.launch { app.prefsRepository.setDisappearingTimer(route.chatJid, timer) }
+                                        scope.launch {
+                                            app.prefsRepository.setDisappearingTimer(route.chatJid, timer)
+                                            if (route.chatJid.endsWith("@g.us")) {
+                                                val secs = when (timer) {
+                                                    DisappearingTimer.OFF -> 0
+                                                    DisappearingTimer.HOURS_24 -> 86_400
+                                                    DisappearingTimer.DAYS_7 -> 604_800
+                                                    DisappearingTimer.DAYS_90 -> 7_776_000
+                                                }
+                                                val res = app.syncRepository.setGroupDisappearingTimer(route.chatJid, secs)
+                                                if (res.isFailure) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Saved locally; group sync failed: ${res.exceptionOrNull()?.message ?: "error"}",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        }
                                     },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
@@ -739,6 +848,16 @@ fun WhatsForkApp(
                                             }
                                         }
                                     },
+                                    onJoinChannel = { code ->
+                                        scope.launch {
+                                            val res = app.syncRepository.joinChannelByInvite(code)
+                                            res.onSuccess { ch ->
+                                                Toast.makeText(context, "Followed ${ch.name}", Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, "Failed: ${err.message ?: "error"}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
                                     onOpenChannel = { ch ->
                                         backStack.add(AppRoute.ChannelDetail(ch.jid))
                                     }
@@ -773,6 +892,15 @@ fun WhatsForkApp(
                                         Toast.makeText(context, "Uploading photo status…", Toast.LENGTH_SHORT).show()
                                         val res = app.syncRepository.postImageStatus(uri, caption)
                                         val msg = if (res.isSuccess) "Photo status posted" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                    if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                },
+                                onPostVideoStatus = { uri, caption ->
+                                    scope.launch {
+                                        Toast.makeText(context, "Uploading video status…", Toast.LENGTH_SHORT).show()
+                                        val res = app.syncRepository.postVideoStatus(uri, caption)
+                                        val msg = if (res.isSuccess) "Video status posted" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
                                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                     }
                                     if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
@@ -819,6 +947,13 @@ fun WhatsForkApp(
                                                 if (res.isSuccess && backStack.size > 1) {
                                                     backStack.removeAt(backStack.lastIndex)
                                                 }
+                                            }
+                                        },
+                                        onReactPost = { serverId, emoji ->
+                                            scope.launch {
+                                                val res = app.syncRepository.reactChannelPost(route.channelJid, serverId, emoji)
+                                                val msg = if (res.isSuccess) "Reacted $emoji" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                             }
                                         },
                                         onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
@@ -887,10 +1022,16 @@ fun WhatsForkApp(
                                     prefs = prefs,
                                     chats = chats,
                                     onSaveCustomList = { name, jids ->
-                                        scope.launch { app.prefsRepository.upsertCustomList(name, jids) }
+                                        scope.launch {
+                                            app.prefsRepository.upsertCustomList(name, jids)
+                                            app.syncRepository.syncCustomListRemote(name, jids)
+                                        }
                                     },
                                     onDeleteCustomList = { name ->
-                                        scope.launch { app.prefsRepository.deleteCustomList(name) }
+                                        scope.launch {
+                                            app.prefsRepository.deleteCustomList(name)
+                                            app.syncRepository.deleteCustomListRemote(name)
+                                        }
                                     },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )

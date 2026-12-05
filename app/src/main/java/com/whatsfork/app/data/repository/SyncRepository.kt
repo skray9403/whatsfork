@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import com.whatsfork.app.util.ContactPhoneFormatter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
@@ -421,6 +422,19 @@ class SyncRepository(
             }
         } else {
             db.messageDao().deleteMessage(clientMsgId)
+            if (existing != null) {
+                withContext(Dispatchers.IO) {
+                    bridge.sendCommand(
+                        type = "DELETE_MESSAGE_FOR_ME",
+                        params = mapOf(
+                            "chatJid" to existing.chatJid,
+                            "targetMsgId" to serverOrClientId,
+                            "fromMe" to existing.fromMe,
+                            "senderJid" to existing.senderJid.takeIf { it.isNotBlank() && it != "me" }
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -547,6 +561,12 @@ class SyncRepository(
 
     suspend fun markChatRead(chatJid: String) {
         db.chatDao().clearUnread(chatJid)
+        withContext(Dispatchers.IO) {
+            bridge.sendCommand(
+                type = "MARK_CHAT_READ_STATE",
+                params = mapOf("chatJid" to chatJid, "read" to true)
+            )
+        }
         val allowReceipts = prefs.preferences.firstOrNull()?.sendReadReceipts ?: true
         if (!allowReceipts) return
         val unreadIds = db.messageDao().getRecentIncomingServerIds(chatJid, limit = 20)
@@ -999,6 +1019,193 @@ class SyncRepository(
         withContext(Dispatchers.IO) {
             db.chatDao().deleteMessagesForChats(list)
             db.chatDao().deleteChats(list)
+            list.forEach { jid ->
+                bridge.sendCommand("DELETE_CHAT", mapOf("chatJid" to jid))
+            }
+        }
+    }
+
+    suspend fun clearChat(chatJid: String): Result<Unit> = withContext(Dispatchers.IO) {
+        db.chatDao().deleteMessagesForChats(listOf(chatJid))
+        bridge.sendCommand("CLEAR_CHAT", mapOf("chatJid" to chatJid)).map { Unit }
+    }
+
+    suspend fun starMessage(msg: MessageEntity, starred: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        val id = msg.serverMsgId ?: msg.clientMsgId
+        prefs.setMessageStarred(id, starred)
+        if (msg.clientMsgId != id) prefs.setMessageStarred(msg.clientMsgId, starred)
+        bridge.sendCommand(
+            type = "STAR_MESSAGE",
+            params = mapOf(
+                "chatJid" to msg.chatJid,
+                "targetMsgId" to id,
+                "starred" to starred,
+                "fromMe" to msg.fromMe,
+                "senderJid" to msg.senderJid.takeIf { it.isNotBlank() && it != "me" }
+            )
+        ).map { Unit }
+    }
+
+    suspend fun votePoll(msg: MessageEntity, selectedOptions: List<String>): Result<Unit> = withContext(Dispatchers.IO) {
+        val rawProto = msg.rawProtoBase64
+            ?: return@withContext Result.failure(IllegalStateException("Poll metadata unavailable for voting"))
+        val targetId = msg.serverMsgId ?: msg.clientMsgId
+        bridge.sendCommand(
+            type = "VOTE_POLL",
+            params = mapOf(
+                "chatJid" to msg.chatJid,
+                "targetMsgId" to targetId,
+                "rawProtoBase64" to rawProto,
+                "pollOptions" to JSONArray(selectedOptions),
+                "senderJid" to msg.senderJid.takeIf { it.isNotBlank() && it != "me" }
+            )
+        ).map { Unit }
+    }
+
+    suspend fun syncCustomListRemote(name: String, chatJids: Set<String>) = withContext(Dispatchers.IO) {
+        val labelId = name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "_").ifBlank { "list" }
+        bridge.sendCommand(
+            "CREATE_LABEL",
+            mapOf("labelId" to labelId, "labelName" to name.trim(), "labelColor" to 0)
+        )
+        chatJids.forEach { jid ->
+            bridge.sendCommand(
+                "SET_CHAT_LABEL",
+                mapOf("labelId" to labelId, "chatJid" to jid, "associated" to true)
+            )
+        }
+    }
+
+    suspend fun deleteCustomListRemote(name: String) = withContext(Dispatchers.IO) {
+        val labelId = name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "_").ifBlank { "list" }
+        bridge.sendCommand("DELETE_LABEL", mapOf("labelId" to labelId))
+    }
+
+    suspend fun setGroupDisappearingTimer(chatJid: String, expirationSec: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!chatJid.endsWith("@g.us")) return@withContext Result.success(Unit)
+        bridge.sendCommand(
+            "SET_GROUP_EPHEMERAL",
+            mapOf("chatJid" to chatJid, "expirationSec" to expirationSec)
+        ).map { Unit }
+    }
+
+    suspend fun setGroupSubject(groupJid: String, subject: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val clean = subject.trim()
+        if (clean.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Empty group name"))
+        val res = bridge.sendCommand("GROUP_SET_SUBJECT", mapOf("chatJid" to groupJid, "text" to clean))
+        if (res.isSuccess) {
+            db.chatDao().updateDisplayName(groupJid, clean)
+        }
+        res.map { Unit }
+    }
+
+    suspend fun setGroupDescription(groupJid: String, description: String): Result<Unit> = withContext(Dispatchers.IO) {
+        bridge.sendCommand("GROUP_SET_DESCRIPTION", mapOf("chatJid" to groupJid, "text" to description.trim())).map { Unit }
+    }
+
+    suspend fun leaveGroup(groupJid: String): Result<Unit> = withContext(Dispatchers.IO) {
+        bridge.sendCommand("GROUP_LEAVE", mapOf("chatJid" to groupJid)).map { Unit }
+    }
+
+    suspend fun getGroupInviteLink(groupJid: String): Result<String> = withContext(Dispatchers.IO) {
+        bridge.sendCommand("GROUP_GET_INVITE_LINK", mapOf("chatJid" to groupJid)).map { raw ->
+            JSONObject(raw).optString("inviteLink")
+        }
+    }
+
+    suspend fun joinGroupByInvite(code: String): Result<String> = withContext(Dispatchers.IO) {
+        bridge.sendCommand("GROUP_JOIN_INVITE", mapOf("inviteCode" to code.trim())).map { raw ->
+            JSONObject(raw).optString("jid")
+        }
+    }
+
+    suspend fun reactChannelPost(channelJid: String, serverId: Long, emoji: String): Result<Unit> = withContext(Dispatchers.IO) {
+        bridge.sendCommand(
+            "REACT_CHANNEL_POST",
+            mapOf("chatJid" to channelJid, "serverId" to serverId, "reactionEmoji" to emoji)
+        ).map { Unit }
+    }
+
+    suspend fun joinChannelByInvite(inviteCode: String): Result<ChannelInfo> = withContext(Dispatchers.IO) {
+        val res = bridge.sendCommand("JOIN_CHANNEL_BY_INVITE", mapOf("inviteCode" to inviteCode.trim()))
+        res.map { raw ->
+            val obj = JSONObject(raw)
+            val info = ChannelInfo(
+                jid = obj.optString("jid"),
+                name = obj.optString("name").ifBlank { "Channel" },
+                description = obj.optString("description"),
+                subscriberCount = if (obj.isNull("subscriberCount")) null else obj.optLong("subscriberCount")
+            )
+            refreshChannels()
+            info
+        }
+    }
+
+    suspend fun postVideoStatus(uri: Uri, caption: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val tmpFile = File(decryptedMediaCacheDir(), "upload_vstatus_${System.currentTimeMillis()}.mp4")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tmpFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("Could not read selected video")
+
+            var durationSec = 5
+            var thumbB64 = ""
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(tmpFile.absolutePath)
+                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 5000L
+                durationSec = (durMs / 1000L).toInt().coerceAtLeast(1)
+                val frame = retriever.getFrameAtTime(0)
+                if (frame != null) {
+                    val scale = minOf(1f, 96f / maxOf(frame.width, frame.height).toFloat())
+                    val scaled = Bitmap.createScaledBitmap(
+                        frame,
+                        (frame.width * scale).toInt().coerceAtLeast(1),
+                        (frame.height * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                    val baos = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 60, baos)
+                    thumbB64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                    if (scaled !== frame) scaled.recycle()
+                    frame.recycle()
+                }
+            } catch (_: Throwable) {
+                // fallback to default duration/thumb
+            } finally {
+                runCatching { retriever.release() }
+            }
+
+            val rawResp = try {
+                bridge.sendCommand(
+                    "POST_VIDEO_STATUS",
+                    mapOf(
+                        "filePath" to tmpFile.absolutePath,
+                        "jpegThumbBase64" to thumbB64,
+                        "durationSec" to durationSec,
+                        "caption" to caption.trim()
+                    )
+                ).getOrThrow()
+            } finally {
+                tmpFile.delete()
+            }
+            val sid = runCatching { JSONObject(rawResp).optString("serverId") }.getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: "status_${System.currentTimeMillis()}"
+            val preview = if (caption.isNotBlank()) "Video · ${caption.trim()}" else "Video status"
+            db.statusDao().upsertStatuses(
+                listOf(
+                    StatusEntity(
+                        id = sid,
+                        authorJid = "me",
+                        authorName = "My Status",
+                        previewText = preview,
+                        timestampMs = System.currentTimeMillis(),
+                        isViewed = true,
+                        isMine = true
+                    )
+                )
+            )
+            Unit
         }
     }
 
@@ -1530,6 +1737,36 @@ class SyncRepository(
             }
             is WaEvent.PinUpdate -> {
                 db.chatDao().setPinned(event.chatJid, event.pinned)
+            }
+            is WaEvent.ChatLockUpdate -> {
+                prefs.setChatLocked(event.chatJid, event.locked)
+            }
+            is WaEvent.StatusMuteUpdate -> {
+                prefs.setStatusMuted(event.chatJid, event.muted)
+            }
+            is WaEvent.DeleteChatUpdate -> {
+                db.chatDao().deleteMessagesForChats(listOf(event.chatJid))
+                db.chatDao().deleteChats(listOf(event.chatJid))
+            }
+            is WaEvent.ClearChatUpdate -> {
+                db.chatDao().deleteMessagesForChats(listOf(event.chatJid))
+            }
+            is WaEvent.DeleteMessageForMeUpdate -> {
+                db.messageDao().deleteMessage(event.msgId)
+            }
+            is WaEvent.MarkReadUpdate -> {
+                if (event.read) {
+                    db.chatDao().clearUnread(event.chatJid)
+                }
+            }
+            is WaEvent.StarUpdate -> {
+                prefs.setMessageStarred(event.msgId, event.starred)
+            }
+            is WaEvent.FavoritesUpdate -> {
+                prefs.replaceFavouriteChats(event.jids)
+            }
+            is WaEvent.DisableLinkPreviewsUpdate -> {
+                prefs.setDisableLinkPreviews(event.disabled)
             }
             is WaEvent.ReceiptUpdate -> {
                 val targetStatus = when (event.receiptType.lowercase()) {
