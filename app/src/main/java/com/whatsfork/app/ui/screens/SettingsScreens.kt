@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -65,6 +66,9 @@ import com.whatsfork.app.data.preferences.LockScreenContentMode
 import com.whatsfork.app.data.preferences.ThemeMode
 import com.whatsfork.app.data.preferences.UserPreferences
 import com.whatsfork.app.service.WhatsForkForegroundService
+import com.whatsfork.app.util.ContactPhoneFormatter
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.HorizontalDivider
 import com.whatsfork.app.ui.components.FloatingPillHeader
 import com.whatsfork.app.ui.theme.WhatsForkRadii
 
@@ -324,12 +328,43 @@ fun NotificationSettingsScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun PrivacySwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
 fun PrivacySettingsScreen(
     prefs: UserPreferences,
+    blockedJids: Set<String> = emptySet(),
+    onToggleReadReceipts: (Boolean) -> Unit = {},
+    onToggleTypingIndicator: (Boolean) -> Unit = {},
+    onToggleOnlinePresence: (Boolean) -> Unit = {},
+    onToggleDisableLinkPreviews: (Boolean) -> Unit = {},
+    onUnblockContact: (String) -> Unit = {},
     onToggleAppLock: (Boolean) -> Unit,
     onSelectLockScreenMode: (LockScreenContentMode) -> Unit,
     onUnlinkDevice: () -> Unit,
     onClearHistory: () -> Unit,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var confirmClear by remember { mutableStateOf(false) }
@@ -337,61 +372,175 @@ fun PrivacySettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
+        FloatingPillHeader(
+            title = "Privacy",
+            leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
+            onLeadingClick = onBack
+        )
         Surface(
-            shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-            color = MaterialTheme.colorScheme.surfaceContainerLow
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Biometric / PIN App Lock", style = MaterialTheme.typography.titleMedium)
-                Switch(checked = prefs.appLockEnabled, onCheckedChange = onToggleAppLock)
-            }
-        }
-
-        Text("Lock-Screen Notification Content", style = MaterialTheme.typography.titleMedium)
-        LockScreenContentMode.entries.forEach { mode ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable { onSelectLockScreenMode(mode) },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(
-                    selected = prefs.lockScreenContentMode == mode,
-                    onClick = { onSelectLockScreenMode(mode) }
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(mode.name.replace('_', ' '), style = MaterialTheme.typography.bodyLarge)
-            }
-        }
-
-        OutlinedButton(
-            onClick = onUnlinkDevice,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .weight(1f),
+            shape = RoundedCornerShape(
+                topStart = WhatsForkRadii.SheetTop,
+                topEnd = WhatsForkRadii.SheetTop
+            ),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest
         ) {
-            Text("Unlink Device (Preserve Archive)")
-        }
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                item(key = "receipts_presence_group") {
+                    Surface(
+                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Column {
+                            PrivacySwitchRow(
+                                title = "Read receipts",
+                                subtitle = "If turned off, you won't send blue-tick read receipts when opening chats",
+                                checked = prefs.sendReadReceipts,
+                                onCheckedChange = onToggleReadReceipts
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                            PrivacySwitchRow(
+                                title = "Typing indicator",
+                                subtitle = "Show 'typing…' to contacts while composing messages",
+                                checked = prefs.sendTypingIndicator,
+                                onCheckedChange = onToggleTypingIndicator
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                            PrivacySwitchRow(
+                                title = "Show online status",
+                                subtitle = "Turn off for ghost mode (stay unavailable)",
+                                checked = prefs.showOnlinePresence,
+                                onCheckedChange = onToggleOnlinePresence
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                            PrivacySwitchRow(
+                                title = "Disable link previews",
+                                subtitle = "Synced with WhatsApp to help protect your IP address",
+                                checked = prefs.disableLinkPreviews,
+                                onCheckedChange = onToggleDisableLinkPreviews
+                            )
+                        }
+                    }
+                }
 
-        OutlinedButton(
-            onClick = { confirmClear = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-        ) {
-            Text("Delete Local Data", color = MaterialTheme.colorScheme.error)
+                item(key = "app_lock_group") {
+                    Surface(
+                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        PrivacySwitchRow(
+                            title = "Biometric / PIN App Lock",
+                            subtitle = "Require device authentication for WhatsFork and locked chats",
+                            checked = prefs.appLockEnabled,
+                            onCheckedChange = onToggleAppLock
+                        )
+                    }
+                }
+
+                item(key = "blocked_contacts_card") {
+                    Surface(
+                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                            Text(
+                                text = "Blocked contacts (${blockedJids.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (blockedJids.isEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "No blocked contacts",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Spacer(Modifier.height(8.dp))
+                                blockedJids.sorted().forEach { bJid ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = ContactPhoneFormatter.formatPhoneNumber(bJid),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(onClick = { onUnblockContact(bJid) }) {
+                                            Text("Unblock")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "lock_screen_content") {
+                    Column {
+                        Text("Lock-Screen Notification Content", style = MaterialTheme.typography.titleMedium)
+                        LockScreenContentMode.entries.forEach { mode ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { onSelectLockScreenMode(mode) },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = prefs.lockScreenContentMode == mode,
+                                    onClick = { onSelectLockScreenMode(mode) }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(mode.name.replace('_', ' '), style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                    }
+                }
+
+                item(key = "danger_actions") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = onUnlinkDevice,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Unlink Device (Preserve Archive)")
+                        }
+                        OutlinedButton(
+                            onClick = { confirmClear = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Delete Local Data", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
         }
     }
 

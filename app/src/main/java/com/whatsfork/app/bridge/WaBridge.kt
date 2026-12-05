@@ -142,6 +142,12 @@ sealed interface WaEvent {
         val isMine: Boolean
     ) : WaEvent
 
+    data class PresenceUpdate(
+        val chatJid: String,
+        val available: Boolean,
+        val lastSeenMs: Long?
+    ) : WaEvent
+
     data class TypingUpdate(
         val chatJid: String,
         val senderJid: String,
@@ -431,6 +437,11 @@ class RustWaBridgeClient : WaBridge {
                     chatJid = payload.optString("chatJid"),
                     senderJid = payload.optString("sender"),
                     state = payload.optString("state")
+                )
+                "PRESENCE" -> WaEvent.PresenceUpdate(
+                    chatJid = payload.optString("chatJid"),
+                    available = payload.optBoolean("available", false),
+                    lastSeenMs = if (payload.isNull("lastSeenMs")) null else payload.optLong("lastSeenMs").takeIf { it > 0L }
                 )
                 "ARCHIVE_UPDATE" -> WaEvent.ArchiveUpdate(
                     chatJid = payload.optString("chatJid"),

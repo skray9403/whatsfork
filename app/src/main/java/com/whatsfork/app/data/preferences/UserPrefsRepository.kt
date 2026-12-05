@@ -102,7 +102,12 @@ data class UserPreferences(
     val mutedStatusJids: Set<String> = emptySet(),
     // Lists & favourites
     val favouriteChatJids: Set<String> = emptySet(),
-    val customLists: Map<String, Set<String>> = emptyMap()
+    val customLists: Map<String, Set<String>> = emptyMap(),
+    // Privacy & receipts
+    val sendReadReceipts: Boolean = true,
+    val sendTypingIndicator: Boolean = true,
+    val showOnlinePresence: Boolean = true,
+    val disableLinkPreviews: Boolean = false
 ) {
     fun effectiveThemeForChat(jid: String): ChatThemePreset =
         ChatThemePreset.fromId(chatThemes[jid] ?: defaultChatThemeId)
@@ -151,6 +156,10 @@ class UserPrefsRepository(private val context: Context) {
         val MUTED_STATUS_JSON = stringPreferencesKey("muted_status_json")
         val FAVOURITE_CHATS_JSON = stringPreferencesKey("favourite_chats_json")
         val CUSTOM_LISTS_JSON = stringPreferencesKey("custom_lists_json")
+        val SEND_READ_RECEIPTS = booleanPreferencesKey("send_read_receipts")
+        val SEND_TYPING_INDICATOR = booleanPreferencesKey("send_typing_indicator")
+        val SHOW_ONLINE_PRESENCE = booleanPreferencesKey("show_online_presence")
+        val DISABLE_LINK_PREVIEWS = booleanPreferencesKey("disable_link_previews")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -188,7 +197,11 @@ class UserPrefsRepository(private val context: Context) {
             lockedChatJids = decodeStringSet(prefs[Keys.LOCKED_CHATS_JSON]),
             mutedStatusJids = decodeStringSet(prefs[Keys.MUTED_STATUS_JSON]),
             favouriteChatJids = decodeStringSet(prefs[Keys.FAVOURITE_CHATS_JSON]),
-            customLists = decodeSetMap(prefs[Keys.CUSTOM_LISTS_JSON])
+            customLists = decodeSetMap(prefs[Keys.CUSTOM_LISTS_JSON]),
+            sendReadReceipts = prefs[Keys.SEND_READ_RECEIPTS] ?: true,
+            sendTypingIndicator = prefs[Keys.SEND_TYPING_INDICATOR] ?: true,
+            showOnlinePresence = prefs[Keys.SHOW_ONLINE_PRESENCE] ?: true,
+            disableLinkPreviews = prefs[Keys.DISABLE_LINK_PREVIEWS] ?: false
         )
     }
 
@@ -333,6 +346,22 @@ class UserPrefsRepository(private val context: Context) {
             map.remove(name)
             prefs[Keys.CUSTOM_LISTS_JSON] = encodeSetMap(map)
         }
+    }
+
+    suspend fun setSendReadReceipts(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SEND_READ_RECEIPTS] = enabled }
+    }
+
+    suspend fun setSendTypingIndicator(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SEND_TYPING_INDICATOR] = enabled }
+    }
+
+    suspend fun setShowOnlinePresence(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_ONLINE_PRESENCE] = enabled }
+    }
+
+    suspend fun setDisableLinkPreviews(disabled: Boolean) {
+        context.dataStore.edit { it[Keys.DISABLE_LINK_PREVIEWS] = disabled }
     }
 
     private fun decodeStringMap(raw: String?): Map<String, String> {

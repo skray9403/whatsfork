@@ -122,6 +122,8 @@ fun WhatsForkApp(
     val contacts by app.syncRepository.contacts.collectAsState()
     val typingByChat by app.syncRepository.typingByChat.collectAsState()
     val avatarPaths by app.syncRepository.avatarPaths.collectAsState()
+    val presenceByChat by app.syncRepository.presenceByChat.collectAsState()
+    val blockedJids by app.syncRepository.blockedJids.collectAsState()
 
     var unlockedThisSession by remember { mutableStateOf(false) }
     var pairingCode by remember { mutableStateOf<String?>(null) }
@@ -361,13 +363,20 @@ fun WhatsForkApp(
                                                 connectionState = connectionState,
                                                 listState = chatsListState,
                                                 onChatClick = { jid ->
-                                                    scope.launch { app.syncRepository.markChatRead(jid) }
-                                                    if (navigator.scaffoldDirective.maxHorizontalPartitions > 1) {
-                                                        scope.launch {
-                                                            navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, jid)
+                                                    val openAction = {
+                                                        scope.launch { app.syncRepository.markChatRead(jid) }
+                                                        if (navigator.scaffoldDirective.maxHorizontalPartitions > 1) {
+                                                            scope.launch {
+                                                                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, jid)
+                                                            }
+                                                        } else {
+                                                            backStack.add(AppRoute.ChatDetail(jid))
                                                         }
+                                                    }
+                                                    if (jid in prefs.lockedChatJids) {
+                                                        onBiometricUnlockRequest { openAction() }
                                                     } else {
-                                                        backStack.add(AppRoute.ChatDetail(jid))
+                                                        openAction()
                                                     }
                                                 },
                                                 onSearchClick = { backStack.add(AppRoute.Search) },
@@ -418,6 +427,7 @@ fun WhatsForkApp(
                                                     onRequestAvatar = { app.syncRepository.ensureAvatarLoaded(selectedJid, preview = true) },
                                                     wallpaperUri = prefs.effectiveWallpaperForChat(selectedJid),
                                                     typingState = typingByChat[selectedJid],
+                                                    presence = presenceByChat[selectedJid],
                                                     onSendMessage = { text, replyTo ->
                                                         scope.launch {
                                                             app.syncRepository.enqueueOutgoingMessage(
@@ -471,12 +481,16 @@ fun WhatsForkApp(
                             is AppRoute.ChatDetail -> {
                                 val chat by app.syncRepository.observeChat(route.chatJid).collectAsState(initial = null)
                                 val msgs by app.syncRepository.observeMessages(route.chatJid).collectAsState(initial = emptyList())
+                                LaunchedEffect(route.chatJid) {
+                                    app.syncRepository.subscribePresence(route.chatJid)
+                                }
                                 ChatDetailScreen(
                                     chat = chat,
                                     messages = msgs,
                                     avatarPath = avatarPaths[route.chatJid],
                                     onRequestAvatar = { app.syncRepository.ensureAvatarLoaded(route.chatJid, preview = true) },
                                     typingState = typingByChat[route.chatJid],
+                                    presence = presenceByChat[route.chatJid],
                                     onSendMessage = { text, replyTo ->
                                         scope.launch {
                                             app.syncRepository.enqueueOutgoingMessage(
@@ -555,14 +569,32 @@ fun WhatsForkApp(
                                     onSelectMediaVisibility = { opt ->
                                         scope.launch { app.prefsRepository.setChatMediaVisibility(route.chatJid, opt) }
                                     },
+                                    isBlocked = route.chatJid in blockedJids,
+                                    onToggleBlock = { block ->
+                                        scope.launch {
+                                            val res = if (block) app.syncRepository.blockContact(route.chatJid) else app.syncRepository.unblockContact(route.chatJid)
+                                            val msg = if (res.isSuccess) {
+                                                if (block) "Contact blocked" else "Contact unblocked"
+                                            } else {
+                                                "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
                                     onToggleChatLock = { locked ->
-                                        scope.launch { app.prefsRepository.setChatLocked(route.chatJid, locked) }
+                                        scope.launch {
+                                            app.prefsRepository.setChatLocked(route.chatJid, locked)
+                                            app.syncRepository.setChatLockedRemote(route.chatJid, locked)
+                                        }
                                     },
                                     onToggleFavourite = { fav ->
                                         scope.launch { app.prefsRepository.setChatFavourite(route.chatJid, fav) }
                                     },
                                     onToggleStatusMute = { muted ->
-                                        scope.launch { app.prefsRepository.setStatusMuted(route.chatJid, muted) }
+                                        scope.launch {
+                                            app.prefsRepository.setStatusMuted(route.chatJid, muted)
+                                            app.syncRepository.setStatusMutedRemote(route.chatJid, muted)
+                                        }
                                     },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
@@ -684,7 +716,12 @@ fun WhatsForkApp(
                                 onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                             )
                             AppRoute.StatusComposer -> StatusComposerScreen(
-                                onPostStatus = { _ ->
+                                onPostStatus = { text ->
+                                    scope.launch {
+                                        val res = app.syncRepository.postTextStatus(text)
+                                        val msg = if (res.isSuccess) "Status posted" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
                                     if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
                                 },
                                 onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
@@ -722,7 +759,12 @@ fun WhatsForkApp(
                                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                         }
                                     },
-                                    onSaveProfile = { n, a -> scope.launch { app.prefsRepository.setProfile(n, a) } },
+                                    onSaveProfile = { n, a ->
+                                        scope.launch {
+                                            app.prefsRepository.setProfile(n, a)
+                                            app.syncRepository.updateProfileRemote(n, a)
+                                        }
+                                    },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                                 SettingsSubRoute.CHATS -> ChatsSettingsScreen(
@@ -751,13 +793,39 @@ fun WhatsForkApp(
                                     onReconnect = { app.syncRepository.startBridge() }
                                 )
                                 SettingsSubRoute.NOTIFICATIONS -> NotificationSettingsScreen()
-                                SettingsSubRoute.PRIVACY -> PrivacySettingsScreen(
-                                    prefs = prefs,
-                                    onToggleAppLock = { scope.launch { app.prefsRepository.setAppLockEnabled(it) } },
-                                    onSelectLockScreenMode = { scope.launch { app.prefsRepository.setLockScreenContentMode(it) } },
-                                    onUnlinkDevice = { scope.launch { app.syncRepository.unlinkDevice() } },
-                                    onClearHistory = { scope.launch { app.syncRepository.clearLocalHistory() } }
-                                )
+                                SettingsSubRoute.PRIVACY -> {
+                                    LaunchedEffect(Unit) { app.syncRepository.refreshBlocklist() }
+                                    PrivacySettingsScreen(
+                                        prefs = prefs,
+                                        blockedJids = blockedJids,
+                                        onToggleReadReceipts = { scope.launch { app.prefsRepository.setSendReadReceipts(it) } },
+                                        onToggleTypingIndicator = { scope.launch { app.prefsRepository.setSendTypingIndicator(it) } },
+                                        onToggleOnlinePresence = { enabled ->
+                                            scope.launch {
+                                                app.prefsRepository.setShowOnlinePresence(enabled)
+                                                app.syncRepository.setOnlinePresence(enabled)
+                                            }
+                                        },
+                                        onToggleDisableLinkPreviews = { disabled ->
+                                            scope.launch {
+                                                app.prefsRepository.setDisableLinkPreviews(disabled)
+                                                app.syncRepository.setLinkPreviewsDisabled(disabled)
+                                            }
+                                        },
+                                        onUnblockContact = { jid ->
+                                            scope.launch {
+                                                val res = app.syncRepository.unblockContact(jid)
+                                                val msg = if (res.isSuccess) "Contact unblocked" else "Failed to unblock"
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onToggleAppLock = { scope.launch { app.prefsRepository.setAppLockEnabled(it) } },
+                                        onSelectLockScreenMode = { scope.launch { app.prefsRepository.setLockScreenContentMode(it) } },
+                                        onUnlinkDevice = { scope.launch { app.syncRepository.unlinkDevice() } },
+                                        onClearHistory = { scope.launch { app.syncRepository.clearLocalHistory() } },
+                                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                    )
+                                }
                                 SettingsSubRoute.STORAGE -> {
                                     var cacheBytes by remember { mutableStateOf(app.syncRepository.calculateCacheBytes()) }
                                     StorageSettingsScreen(

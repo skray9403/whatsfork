@@ -32,7 +32,8 @@ use whatsapp_rust::wacore::store::DevicePropsOverride;
 use whatsapp_rust::wacore_binary::JidExt;
 use whatsapp_rust::wacore_binary::jid::Jid;
 use whatsapp_rust::{
-    ProfilePictureLookup, ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType,
+    PresenceStatus, ProfilePictureLookup, ProfilePictureRequest, ProfilePictureTarget,
+    ProfilePictureType, StatusSendOptions,
 };
 use whatsapp_rust::waproto::buffa::{Message as _, MessageField};
 use whatsapp_rust::waproto::whatsapp as wa;
@@ -110,6 +111,16 @@ pub struct BridgeCommand {
     pub selectable_count: Option<u32>,
     #[serde(default)]
     pub preview: Option<bool>,
+    #[serde(default)]
+    pub available: Option<bool>,
+    #[serde(default)]
+    pub disabled: Option<bool>,
+    #[serde(default)]
+    pub locked: Option<bool>,
+    #[serde(default)]
+    pub expiration_sec: Option<u32>,
+    #[serde(default)]
+    pub recipients: Option<Vec<String>>,
 }
 
 fn generate_message_secret() -> Vec<u8> {
@@ -317,6 +328,16 @@ impl EventHandler for WorkerEventHandler {
                         "chatJid": receipt.source.chat.to_string(),
                         "msgIds": receipt.message_ids,
                         "type": format!("{:?}", receipt.r#type).to_lowercase(),
+                    }),
+                );
+            }
+            Event::Presence(p) => {
+                self.emit(
+                    "PRESENCE",
+                    json!({
+                        "chatJid": p.from.to_non_ad().to_string(),
+                        "available": matches!(p.status, PresenceStatus::Available),
+                        "lastSeenMs": p.last_seen.map(|dt| dt.timestamp_millis()),
                     }),
                 );
             }
@@ -801,16 +822,23 @@ impl BridgeRuntime {
                     let text = cmd.text.unwrap_or_default();
 
                     let mut msg = wa::Message::default();
-                    if let Some(reply_id) = cmd.reply_to_msg_id.filter(|s| !s.is_empty()) {
+                    let reply_id = cmd.reply_to_msg_id.filter(|s| !s.is_empty());
+                    let exp_sec = cmd.expiration_sec.filter(|&e| e > 0);
+                    if reply_id.is_some() || exp_sec.is_some() {
                         let mut ctx = wa::ContextInfo::default();
-                        ctx.stanza_id = Some(reply_id);
-                        if let Some(sender) = cmd.reply_to_sender.filter(|s| !s.is_empty()) {
-                            ctx.participant = Some(sender);
+                        if let Some(rid) = reply_id {
+                            ctx.stanza_id = Some(rid);
+                            if let Some(sender) = cmd.reply_to_sender.filter(|s| !s.is_empty()) {
+                                ctx.participant = Some(sender);
+                            }
+                            if let Some(quoted_text) = cmd.reply_to_text.filter(|s| !s.is_empty()) {
+                                let mut quoted = wa::Message::default();
+                                quoted.conversation = Some(quoted_text);
+                                ctx.quoted_message = MessageField::some(quoted);
+                            }
                         }
-                        if let Some(quoted_text) = cmd.reply_to_text.filter(|s| !s.is_empty()) {
-                            let mut quoted = wa::Message::default();
-                            quoted.conversation = Some(quoted_text);
-                            ctx.quoted_message = MessageField::some(quoted);
+                        if let Some(exp) = exp_sec {
+                            ctx.expiration = Some(exp);
                         }
                         let mut ext = wa::message::ExtendedTextMessage::default();
                         ext.text = Some(text);
@@ -1362,6 +1390,153 @@ impl BridgeRuntime {
                         "id": resp.id,
                     }))?)
                 }
+                "SET_PRESENCE" => {
+                    if cmd.available.unwrap_or(true) {
+                        client
+                            .presence()
+                            .set_available()
+                            .await
+                            .map_err(|e| anyhow!("set_available failed: {e}"))?;
+                    } else {
+                        client
+                            .presence()
+                            .set_unavailable()
+                            .await
+                            .map_err(|e| anyhow!("set_unavailable failed: {e}"))?;
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "SUBSCRIBE_PRESENCE" => {
+                    let raw = cmd.chat_jid.as_deref().context("SUBSCRIBE_PRESENCE requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid for SUBSCRIBE_PRESENCE")?;
+                    let _ = client.presence().subscribe(jid).await;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "BLOCK_CONTACT" => {
+                    let raw = cmd.chat_jid.as_deref().context("BLOCK_CONTACT requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid for BLOCK_CONTACT")?;
+                    client
+                        .blocking()
+                        .block(&jid)
+                        .await
+                        .map_err(|e| anyhow!("block failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "UNBLOCK_CONTACT" => {
+                    let raw = cmd.chat_jid.as_deref().context("UNBLOCK_CONTACT requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid for UNBLOCK_CONTACT")?;
+                    client
+                        .blocking()
+                        .unblock(&jid)
+                        .await
+                        .map_err(|e| anyhow!("unblock failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "GET_BLOCKLIST" => {
+                    let entries = client
+                        .blocking()
+                        .get_blocklist()
+                        .await
+                        .map_err(|e| anyhow!("get_blocklist failed: {e}"))?;
+                    let list: Vec<String> = entries.into_iter().map(|e| e.jid.to_string()).collect();
+                    Ok(serde_json::to_vec(&json!({ "ok": true, "blocked": list }))?)
+                }
+                "SET_LINK_PREVIEWS_DISABLED" => {
+                    let disabled = cmd.disabled.unwrap_or(false);
+                    client
+                        .app_state_settings()
+                        .set_link_previews_disabled(disabled)
+                        .await
+                        .map_err(|e| anyhow!("set_link_previews_disabled failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "SET_CHAT_LOCKED" => {
+                    let raw = cmd.chat_jid.as_deref().context("SET_CHAT_LOCKED requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid for SET_CHAT_LOCKED")?;
+                    if cmd.locked.unwrap_or(false) {
+                        client
+                            .chat_actions()
+                            .lock_chat(&jid)
+                            .await
+                            .map_err(|e| anyhow!("lock_chat failed: {e}"))?;
+                    } else {
+                        client
+                            .chat_actions()
+                            .unlock_chat(&jid)
+                            .await
+                            .map_err(|e| anyhow!("unlock_chat failed: {e}"))?;
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "SET_STATUS_MUTED" => {
+                    let raw = cmd.chat_jid.as_deref().context("SET_STATUS_MUTED requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid for SET_STATUS_MUTED")?;
+                    client
+                        .chat_actions()
+                        .set_user_status_mute(&jid, cmd.muted.unwrap_or(false))
+                        .await
+                        .map_err(|e| anyhow!("set_user_status_mute failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "SET_PROFILE_NAME" => {
+                    let name = cmd.text.as_deref().unwrap_or("").trim();
+                    if name.is_empty() {
+                        bail!("SET_PROFILE_NAME requires non-empty text");
+                    }
+                    let _ = client
+                        .profile()
+                        .set_push_name(name)
+                        .await
+                        .map_err(|e| anyhow!("set_push_name failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "SET_PROFILE_ABOUT" => {
+                    let about = cmd.text.as_deref().unwrap_or("");
+                    client
+                        .profile()
+                        .set_status_text(about)
+                        .await
+                        .map_err(|e| anyhow!("set_status_text failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "POST_TEXT_STATUS" => {
+                    let text = cmd.text.as_deref().unwrap_or("").trim();
+                    if text.is_empty() {
+                        bail!("POST_TEXT_STATUS requires non-empty text");
+                    }
+                    let mut recipient_jids: Vec<Jid> = cmd
+                        .recipients
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|s| s.parse::<Jid>().ok())
+                        .collect();
+                    if recipient_jids.is_empty() {
+                        if let Ok(map) = contacts_ref.lock() {
+                            for k in map.keys() {
+                                if !k.ends_with("@g.us") && k != "status@broadcast" {
+                                    if let Ok(j) = k.parse::<Jid>() {
+                                        recipient_jids.push(j);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let resp = client
+                        .status()
+                        .send_text(
+                            text,
+                            0xFF1E6E4F,
+                            wa::message::extended_text_message::FontType::default(),
+                            &recipient_jids,
+                            StatusSendOptions::default(),
+                        )
+                        .await
+                        .map_err(|e| anyhow!("status send_text failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({
+                        "ok": true,
+                        "serverId": resp.message_id.to_string(),
+                    }))?)
+                }
                 other => bail!("unsupported bridge command: {other}"),
             }
         })
@@ -1377,6 +1552,39 @@ mod tests {
         let rt = BridgeRuntime::new().unwrap();
         let err = rt.send_command(br#"{"type":"DOES_NOT_EXIST"}"#).unwrap_err();
         assert!(err.to_string().contains("bridge not initialized"));
+    }
+
+    #[test]
+    fn privacy_and_protocol_commands_deserialize() {
+        let block: BridgeCommand = serde_json::from_str(
+            r#"{"type":"BLOCK_CONTACT","chatJid":"123@s.whatsapp.net"}"#,
+        )
+        .unwrap();
+        assert_eq!(block.kind, "BLOCK_CONTACT");
+
+        let pres: BridgeCommand = serde_json::from_str(
+            r#"{"type":"SET_PRESENCE","available":false}"#,
+        )
+        .unwrap();
+        assert_eq!(pres.available, Some(false));
+
+        let lp: BridgeCommand = serde_json::from_str(
+            r#"{"type":"SET_LINK_PREVIEWS_DISABLED","disabled":true}"#,
+        )
+        .unwrap();
+        assert_eq!(lp.disabled, Some(true));
+
+        let exp: BridgeCommand = serde_json::from_str(
+            r#"{"type":"SEND_TEXT","chatJid":"123@s.whatsapp.net","text":"hi","expirationSec":86400}"#,
+        )
+        .unwrap();
+        assert_eq!(exp.expiration_sec, Some(86400));
+
+        let st: BridgeCommand = serde_json::from_str(
+            r#"{"type":"POST_TEXT_STATUS","text":"Hello status","recipients":["123@s.whatsapp.net"]}"#,
+        )
+        .unwrap();
+        assert_eq!(st.recipients.as_ref().map(|v| v.len()), Some(1));
     }
 
     #[test]

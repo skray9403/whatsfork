@@ -52,6 +52,11 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+data class PresenceInfo(
+    val available: Boolean,
+    val lastSeenMs: Long? = null
+)
+
 data class HistorySyncUiState(
     val isSyncing: Boolean = false,
     val syncedChats: Int = 0,
@@ -75,6 +80,12 @@ class SyncRepository(
 
     private val _typingByChat = MutableStateFlow<Map<String, String>>(emptyMap())
     val typingByChat: StateFlow<Map<String, String>> = _typingByChat.asStateFlow()
+
+    private val _presenceByChat = MutableStateFlow<Map<String, PresenceInfo>>(emptyMap())
+    val presenceByChat: StateFlow<Map<String, PresenceInfo>> = _presenceByChat.asStateFlow()
+
+    private val _blockedJids = MutableStateFlow<Set<String>>(emptySet())
+    val blockedJids: StateFlow<Set<String>> = _blockedJids.asStateFlow()
 
     private val _avatarPaths = MutableStateFlow<Map<String, String>>(emptyMap())
     val avatarPaths: StateFlow<Map<String, String>> = _avatarPaths.asStateFlow()
@@ -456,17 +467,27 @@ class SyncRepository(
                     )
                 )
             }
-            else -> bridge.sendCommand(
-                type = "SEND_TEXT",
-                params = mapOf(
-                    "clientMsgId" to msg.clientMsgId,
-                    "chatJid" to msg.chatJid,
-                    "text" to msg.body,
-                    "replyToMsgId" to msg.replyToMsgId,
-                    "replyToSender" to replyToSender,
-                    "replyToText" to replyToText
+            else -> {
+                val timer = prefs.preferences.firstOrNull()?.effectiveDisappearingTimer(msg.chatJid)
+                val expSec = when (timer) {
+                    com.whatsfork.app.data.preferences.DisappearingTimer.HOURS_24 -> 86400
+                    com.whatsfork.app.data.preferences.DisappearingTimer.DAYS_7 -> 604800
+                    com.whatsfork.app.data.preferences.DisappearingTimer.DAYS_90 -> 7776000
+                    else -> null
+                }
+                bridge.sendCommand(
+                    type = "SEND_TEXT",
+                    params = mapOf(
+                        "clientMsgId" to msg.clientMsgId,
+                        "chatJid" to msg.chatJid,
+                        "text" to msg.body,
+                        "replyToMsgId" to msg.replyToMsgId,
+                        "replyToSender" to replyToSender,
+                        "replyToText" to replyToText,
+                        "expirationSec" to expSec
+                    )
                 )
-            )
+            }
         }
         if (result.isFailure) {
             db.messageDao().updateOutboxStatus(msg.clientMsgId, OutboxStatus.FAILED)
@@ -501,6 +522,8 @@ class SyncRepository(
 
     suspend fun markChatRead(chatJid: String) {
         db.chatDao().clearUnread(chatJid)
+        val allowReceipts = prefs.preferences.firstOrNull()?.sendReadReceipts ?: true
+        if (!allowReceipts) return
         val unreadIds = db.messageDao().getRecentIncomingServerIds(chatJid, limit = 20)
         if (unreadIds.isNotEmpty()) {
             withContext(Dispatchers.IO) {
@@ -516,6 +539,8 @@ class SyncRepository(
     }
 
     suspend fun sendTyping(chatJid: String, composing: Boolean) {
+        val allowTyping = prefs.preferences.firstOrNull()?.sendTypingIndicator ?: true
+        if (!allowTyping) return
         withContext(Dispatchers.IO) {
             bridge.sendCommand(
                 type = "SEND_TYPING",
@@ -523,6 +548,95 @@ class SyncRepository(
                     "chatJid" to chatJid,
                     "composing" to composing,
                     "state" to if (composing) "composing" else "paused"
+                )
+            )
+        }
+    }
+
+    fun subscribePresence(chatJid: String) {
+        if (chatJid.isBlank() || chatJid.endsWith("@g.us")) return
+        scope.launch {
+            bridge.sendCommand("SUBSCRIBE_PRESENCE", mapOf("chatJid" to chatJid))
+        }
+    }
+
+    suspend fun setOnlinePresence(available: Boolean) {
+        withContext(Dispatchers.IO) {
+            bridge.sendCommand("SET_PRESENCE", mapOf("available" to available))
+        }
+    }
+
+    suspend fun setLinkPreviewsDisabled(disabled: Boolean) {
+        withContext(Dispatchers.IO) {
+            bridge.sendCommand("SET_LINK_PREVIEWS_DISABLED", mapOf("disabled" to disabled))
+        }
+    }
+
+    suspend fun refreshBlocklist() {
+        withContext(Dispatchers.IO) {
+            val raw = bridge.sendCommand("GET_BLOCKLIST").getOrNull() ?: return@withContext
+            val arr = runCatching { JSONObject(raw).optJSONArray("blocked") }.getOrNull() ?: return@withContext
+            val set = buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+            _blockedJids.value = set
+        }
+    }
+
+    suspend fun blockContact(jid: String): Result<Unit> = withContext(Dispatchers.IO) {
+        bridge.sendCommand("BLOCK_CONTACT", mapOf("chatJid" to jid)).map {
+            _blockedJids.value = _blockedJids.value + jid
+        }
+    }
+
+    suspend fun unblockContact(jid: String): Result<Unit> = withContext(Dispatchers.IO) {
+        bridge.sendCommand("UNBLOCK_CONTACT", mapOf("chatJid" to jid)).map {
+            _blockedJids.value = _blockedJids.value - jid
+        }
+    }
+
+    suspend fun setChatLockedRemote(chatJid: String, locked: Boolean) {
+        withContext(Dispatchers.IO) {
+            bridge.sendCommand("SET_CHAT_LOCKED", mapOf("chatJid" to chatJid, "locked" to locked))
+        }
+    }
+
+    suspend fun setStatusMutedRemote(chatJid: String, muted: Boolean) {
+        withContext(Dispatchers.IO) {
+            bridge.sendCommand("SET_STATUS_MUTED", mapOf("chatJid" to chatJid, "muted" to muted))
+        }
+    }
+
+    suspend fun updateProfileRemote(name: String, about: String) {
+        withContext(Dispatchers.IO) {
+            if (name.isNotBlank()) {
+                bridge.sendCommand("SET_PROFILE_NAME", mapOf("text" to name.trim()))
+            }
+            bridge.sendCommand("SET_PROFILE_ABOUT", mapOf("text" to about))
+        }
+    }
+
+    suspend fun postTextStatus(text: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Empty status"))
+        val res = bridge.sendCommand("POST_TEXT_STATUS", mapOf("text" to clean))
+        res.map { raw ->
+            val sid = runCatching { JSONObject(raw).optString("serverId") }.getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: "status_${System.currentTimeMillis()}"
+            db.statusDao().upsertStatuses(
+                listOf(
+                    StatusEntity(
+                        id = sid,
+                        authorJid = "me",
+                        authorName = "My Status",
+                        previewText = clean,
+                        timestampMs = System.currentTimeMillis(),
+                        isViewed = true,
+                        isMine = true
+                    )
                 )
             )
         }
@@ -1011,6 +1125,11 @@ class SyncRepository(
                 attemptedAvatars.clear()
                 flushPendingOutbox()
                 ensureAvatarLoaded("me", preview = false, forceRefresh = true)
+                val showOnline = prefs.preferences.firstOrNull()?.showOnlinePresence ?: true
+                if (!showOnline) {
+                    scope.launch { setOnlinePresence(false) }
+                }
+                scope.launch { refreshBlocklist() }
             }
             is WaEvent.LinkSuccess -> prefs.setLinked(linked = true, showLoggedOutBanner = false)
             is WaEvent.LoggedOut14d -> handleLoggedOutPreservingArchive()
@@ -1165,6 +1284,11 @@ class SyncRepository(
                             isMine = event.isMine
                         )
                     )
+                )
+            }
+            is WaEvent.PresenceUpdate -> {
+                _presenceByChat.value = _presenceByChat.value + (
+                    event.chatJid to PresenceInfo(event.available, event.lastSeenMs)
                 )
             }
             is WaEvent.TypingUpdate -> {

@@ -128,6 +128,7 @@ import coil3.compose.AsyncImage
 import com.whatsfork.app.bridge.WaGroupInfo
 import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.db.MessageEntity
+import com.whatsfork.app.data.repository.PresenceInfo
 import com.whatsfork.app.media.VoiceNotePlayer
 import com.whatsfork.app.media.VoiceNoteRecorder
 import com.whatsfork.app.ui.components.CascadingMessageContextMenu
@@ -168,6 +169,7 @@ fun ChatDetailScreen(
     onRequestAvatar: () -> Unit = {},
     wallpaperUri: String? = null,
     typingState: String? = null,
+    presence: PresenceInfo? = null,
     showBackPill: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -274,6 +276,11 @@ fun ChatDetailScreen(
             val headerSubtitle = when {
                 typingState?.contains("recording") == true -> "recording audio…"
                 typingState != null -> "typing…"
+                presence?.available == true -> "online"
+                presence?.lastSeenMs != null -> {
+                    val fmt = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(presence.lastSeenMs))
+                    "last seen $fmt"
+                }
                 else -> null
             }
 
@@ -284,7 +291,7 @@ fun ChatDetailScreen(
                 avatarKey = chat?.jid ?: "chat",
                 avatarPath = avatarPath,
                 isGroupAvatar = chat?.isGroup == true,
-                subtitleAccent = typingState != null,
+                subtitleAccent = typingState != null || presence?.available == true,
                 onTitleClick = onOpenChatInfo,
                 leadingIcon = if (showBackPill) Icons.AutoMirrored.Rounded.ArrowBack else null,
                 onLeadingClick = if (showBackPill) onBack else null,
@@ -1132,6 +1139,8 @@ fun ChatInfoScreen(
     isLocked: Boolean = false,
     isFavourite: Boolean = false,
     isStatusMuted: Boolean = false,
+    isBlocked: Boolean = false,
+    onToggleBlock: (Boolean) -> Unit = {},
     onTogglePin: (Boolean) -> Unit = {},
     onToggleMute: (Boolean) -> Unit,
     onToggleArchive: (Boolean) -> Unit,
@@ -1392,16 +1401,11 @@ fun ChatInfoScreen(
                 )
                 ChatInfoGroupedRow(
                     icon = Icons.Outlined.Block,
-                    title = "Block and report spam",
-                    isDestructive = true,
+                    title = if (isBlocked) "Unblock contact" else "Block contact",
+                    subtitle = if (isBlocked) "Allow messages from this contact again" else "Stop receiving messages from this contact",
+                    isDestructive = !isBlocked,
                     shape = WhatsForkRadii.groupedRowShape(9, 10),
-                    onClick = {
-                        Toast.makeText(
-                            context,
-                            "Block & report is managed from your primary WhatsApp device",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    onClick = { onToggleBlock(!isBlocked) }
                 )
             }
         }
