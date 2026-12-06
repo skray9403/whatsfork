@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -45,7 +46,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -161,6 +168,7 @@ fun WhatsForkMessageBubble(
             modifier = Modifier
                 .widthIn(min = 48.dp, max = 304.dp)
                 .heightIn(min = 40.dp)
+                .bouncyPress(0.97f)
                 .combinedClickable(
                     onClick = {
                         when {
@@ -226,82 +234,117 @@ fun WhatsForkMessageBubble(
                                 .clip(RoundedCornerShape(16.dp))
                         )
                     } else {
+                        val ext = (message.fileName ?: effectiveLabel)
+                            .substringAfterLast('.', "")
+                            .uppercase(Locale.US)
+                            .take(4)
+                        val isDoc = !isImage && !isVoice && !isVideo
+                        val badgeLabel = when {
+                            isDoc && ext.isNotBlank() && ext.length <= 4 -> ext
+                            isImage -> "IMG"
+                            isVideo -> "VID"
+                            isVoice -> "AUD"
+                            else -> "FILE"
+                        }
+                        val sizeStr = message.fileLengthBytes?.takeIf { it > 0L }?.let { formatFileSize(it) }
+                        val actionStatus = when {
+                            message.mediaDecryptProgress != null -> "Decrypting…"
+                            message.mediaPath == null -> "Tap to download"
+                            isVoice -> if (isPlayingVoice) "Playing…" else "Tap to play"
+                            else -> "Tap to open"
+                        }
+                        val metaLine = listOfNotNull(
+                            ext.takeIf { isDoc && it.isNotBlank() && it.length <= 4 },
+                            sizeStr,
+                            actionStatus
+                        ).joinToString(" · ")
+
                         Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 6.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
                             color = contentColor.copy(alpha = 0.10f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                when {
-                                    message.mediaDecryptProgress != null -> {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(24.dp),
-                                            strokeWidth = 2.5.dp,
-                                            color = contentColor
-                                        )
-                                    }
-                                    isVoice && message.mediaPath != null -> {
-                                        Icon(
-                                            imageVector = if (isPlayingVoice) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (isPlayingVoice) "Pause voice note" else "Play voice note",
-                                            modifier = Modifier.size(26.dp),
-                                            tint = contentColor
-                                        )
-                                    }
-                                    message.mediaPath == null -> {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Download,
-                                            contentDescription = "Download media",
-                                            modifier = Modifier.size(24.dp),
-                                            tint = contentColor
-                                        )
-                                    }
-                                    isVideo -> {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Videocam,
-                                            contentDescription = "Video attachment",
-                                            modifier = Modifier.size(24.dp),
-                                            tint = contentColor
-                                        )
-                                    }
-                                    else -> {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Description,
-                                            contentDescription = "Document attachment",
-                                            modifier = Modifier.size(24.dp),
-                                            tint = contentColor
-                                        )
+                                Surface(
+                                    modifier = Modifier.size(42.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = contentColor.copy(alpha = 0.16f)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        when {
+                                            message.mediaDecryptProgress != null -> {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(20.dp),
+                                                    strokeWidth = 2.5.dp,
+                                                    color = contentColor
+                                                )
+                                            }
+                                            isVoice && message.mediaPath != null -> {
+                                                Icon(
+                                                    imageVector = if (isPlayingVoice) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                    contentDescription = if (isPlayingVoice) "Pause voice note" else "Play voice note",
+                                                    modifier = Modifier.size(24.dp),
+                                                    tint = contentColor
+                                                )
+                                            }
+                                            isDoc && badgeLabel.length <= 4 -> {
+                                                Text(
+                                                    text = badgeLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = contentColor
+                                                )
+                                            }
+                                            isVideo -> {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Videocam,
+                                                    contentDescription = "Video attachment",
+                                                    modifier = Modifier.size(22.dp),
+                                                    tint = contentColor
+                                                )
+                                            }
+                                            else -> {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Description,
+                                                    contentDescription = "Attachment",
+                                                    modifier = Modifier.size(22.dp),
+                                                    tint = contentColor
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                                Spacer(Modifier.width(10.dp))
+                                Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = effectiveLabel,
+                                        text = message.fileName?.takeIf { it.isNotBlank() } ?: effectiveLabel,
                                         style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
                                         color = contentColor,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = metaLine,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = contentColor.copy(alpha = 0.76f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    val subLabel = when {
-                                        message.mediaDecryptProgress != null -> "Decrypting…"
-                                        message.mediaPath == null -> "Tap to download"
-                                        isVoice -> if (isPlayingVoice) "Playing…" else "Tap to play"
-                                        else -> "Tap to open"
-                                    }
-                                    if (subLabel != null) {
-                                        Text(
-                                            text = subLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = contentColor.copy(alpha = 0.78f)
-                                        )
-                                    }
                                 }
-                                if (isVoice) {
+                                Spacer(Modifier.width(8.dp))
+                                if (message.mediaPath == null && message.mediaDecryptProgress == null) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = "Download",
+                                        modifier = Modifier.size(20.dp),
+                                        tint = contentColor.copy(alpha = 0.85f)
+                                    )
+                                } else if (isVoice) {
                                     Icon(
                                         imageVector = Icons.Rounded.GraphicEq,
                                         contentDescription = null,
@@ -313,6 +356,14 @@ fun WhatsForkMessageBubble(
                         }
                     }
                 }
+
+                val bodyTrimmed = message.body.trim()
+                val isRedundantMediaBody = hasMedia && (
+                    bodyTrimmed.isEmpty() ||
+                    bodyTrimmed.equals(effectiveLabel, ignoreCase = true) ||
+                    bodyTrimmed.equals(message.fileName, ignoreCase = true) ||
+                    (bodyTrimmed.startsWith("[") && bodyTrimmed.endsWith("]") && bodyTrimmed.length <= 28)
+                )
 
                 if (message.isUndecryptable) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -328,10 +379,18 @@ fun WhatsForkMessageBubble(
                             fontStyle = FontStyle.Italic
                         )
                     }
-                } else if (message.body.isNotBlank()) {
+                } else if (!isRedundantMediaBody && bodyTrimmed.isNotBlank()) {
+                    if (hasMedia) {
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    val linkColor = if (message.fromMe && isLatestOutgoing) {
+                        contentColor
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
                     Text(
-                        text = message.body,
-                        style = MaterialTheme.typography.bodyLarge
+                        text = buildLinkedMessageText(message.body, linkColor),
+                        style = MaterialTheme.typography.bodyLarge.copy(color = contentColor)
                     )
                 }
 
@@ -414,6 +473,53 @@ private fun formatDuration(secs: Int): String {
     val m = secs / 60
     val s = secs % 60
     return "%d:%02d".format(m, s)
+}
+
+private val UrlRegex = Regex("""((?:https?://|www\.)[^\s<>"'\)\]]+)""", RegexOption.IGNORE_CASE)
+
+private fun buildLinkedMessageText(raw: String, linkColor: Color): AnnotatedString {
+    val matches = UrlRegex.findAll(raw).toList()
+    if (matches.isEmpty()) return AnnotatedString(raw)
+    return buildAnnotatedString {
+        var cursor = 0
+        for (m in matches) {
+            val start = m.range.first
+            val end = m.range.last + 1
+            if (start > cursor) append(raw.substring(cursor, start))
+            val display = raw.substring(start, end).trimEnd('.', ',', ';', '!', '?')
+            val trailingLen = (end - start) - display.length
+            val href = if (display.startsWith("http://", ignoreCase = true) || display.startsWith("https://", ignoreCase = true)) {
+                display
+            } else {
+                "https://$display"
+            }
+            pushLink(
+                LinkAnnotation.Url(
+                    url = href,
+                    styles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = linkColor,
+                            textDecoration = TextDecoration.Underline,
+                            fontWeight = FontWeight.Medium
+                        )
+                    )
+                )
+            )
+            append(display)
+            pop()
+            if (trailingLen > 0) {
+                append(raw.substring(end - trailingLen, end))
+            }
+            cursor = end
+        }
+        if (cursor < raw.length) append(raw.substring(cursor))
+    }
+}
+
+private fun formatFileSize(bytes: Long): String = when {
+    bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1024L -> "${bytes / 1024L} KB"
+    else -> "$bytes B"
 }
 
 internal fun formatBubbleTime(timestampMs: Long): String {

@@ -141,6 +141,8 @@ pub struct BridgeCommand {
     pub invite_code: Option<String>,
     #[serde(default)]
     pub sender_jid: Option<String>,
+    #[serde(default)]
+    pub jids: Option<Vec<String>>,
 }
 
 fn generate_message_secret() -> Vec<u8> {
@@ -178,7 +180,7 @@ impl WorkerEventHandler {
         // Route WhatsApp Status updates (`status@broadcast`) to StatusEntity
         if chat_jid == "status@broadcast" {
             let extracted = extract_message(msg);
-            if !extracted.text.is_empty() {
+            if !extracted.text.is_empty() || extracted.media_type.is_some() {
                 self.emit(
                     "STATUS_UPDATE",
                     json!({
@@ -188,6 +190,9 @@ impl WorkerEventHandler {
                         "previewText": extracted.text,
                         "ts": ts_ms,
                         "isMine": info.source.is_from_me,
+                        "rawProtoBase64": extracted.raw_proto_b64,
+                        "mediaType": extracted.media_type,
+                        "mimeType": extracted.mime_type,
                     }),
                 );
             }
@@ -300,6 +305,11 @@ impl EventHandler for WorkerEventHandler {
                     .unwrap_or_default();
                 self.emit("CONNECTED", json!({ "pushName": push_name }));
                 self.emit("LINK_SUCCESS", json!({}));
+            }
+            Event::SelfPushNameUpdated(ev) => {
+                if !ev.new_name.is_empty() {
+                    self.emit("SELF_PUSH_NAME", json!({ "pushName": ev.new_name }));
+                }
             }
             Event::ClientOutdated(_) => {
                 self.paused_405.store(true, Ordering::SeqCst);
@@ -435,8 +445,11 @@ impl EventHandler for WorkerEventHandler {
                             "authorJid": author_jid,
                             "authorName": author_name,
                             "previewText": extracted.text,
-                            "timestampMs": ts_ms,
+                            "ts": ts_ms,
                             "isMine": key.from_me.unwrap_or(false),
+                            "rawProtoBase64": extracted.raw_proto_b64,
+                            "mediaType": extracted.media_type,
+                            "mimeType": extracted.mime_type,
                         }),
                     );
                 }
@@ -474,8 +487,11 @@ impl EventHandler for WorkerEventHandler {
                                     "authorJid": author_jid,
                                     "authorName": author_name,
                                     "previewText": extracted.text,
-                                    "timestampMs": ts_ms,
+                                    "ts": ts_ms,
                                     "isMine": key.from_me.unwrap_or(false),
+                                    "rawProtoBase64": extracted.raw_proto_b64,
+                                    "mediaType": extracted.media_type,
+                                    "mimeType": extracted.mime_type,
                                 }),
                             );
                         }
@@ -808,12 +824,29 @@ impl BridgeRuntime {
                 contacts,
             };
 
+            let mut history_cfg = wa::device_props::HistorySyncConfig::default();
+            history_cfg.inline_initial_payload_in_e2_ee_msg = Some(true);
+            history_cfg.support_bot_user_agent_chat_history = Some(true);
+            history_cfg.support_cag_reactions_and_polls = Some(true);
+            history_cfg.support_recent_sync_chunk_message_count_tuning = Some(true);
+            history_cfg.support_hosted_group_msg = Some(true);
+            history_cfg.support_biz_hosted_msg = Some(true);
+            history_cfg.support_fbid_bot_chat_history = Some(true);
+            history_cfg.support_message_association = Some(true);
+            history_cfg.support_call_log_history = Some(true);
+            history_cfg.support_group_history = Some(true);
+            history_cfg.full_sync_days_limit = Some(365);
+            history_cfg.on_demand_ready = Some(true);
+            history_cfg.complete_on_demand_ready = Some(true);
+
             let bot = Bot::builder()
                 .with_backend(store)
                 .with_device_props(
                     DevicePropsOverride::new()
                         .with_os("WhatsFork Android".to_string())
-                        .with_platform_type(wa::device_props::PlatformType::DESKTOP),
+                        .with_platform_type(wa::device_props::PlatformType::UWP)
+                        .with_require_full_sync(true)
+                        .with_history_sync_config(history_cfg),
                 )
                 .with_event_handler(handler)
                 .build()
@@ -2067,6 +2100,57 @@ impl BridgeRuntime {
                         .await
                         .map_err(|e| anyhow!("join group failed: {e}"))?;
                     Ok(serde_json::to_vec(&json!({ "ok": true, "jid": res.group_jid().to_string() }))?)
+                }
+                "RESOLVE_USERS" => {
+                    let raw_jids = cmd.jids.unwrap_or_default();
+                    let mut parsed_jids = Vec::new();
+                    for raw in raw_jids.iter().take(40) {
+                        if let Ok(j) = raw.parse::<Jid>() {
+                            parsed_jids.push(j);
+                        }
+                    }
+                    let mut out = Vec::new();
+                    if !parsed_jids.is_empty() {
+                        let usync_map = client
+                            .contacts()
+                            .get_user_info(&parsed_jids)
+                            .await
+                            .unwrap_or_default();
+                        for j in &parsed_jids {
+                            let mut phone = String::new();
+                            if let Ok(Some(entry)) = client.get_lid_pn_entry(j).await {
+                                if !entry.phone_number.is_empty() {
+                                    phone = entry.phone_number.to_string();
+                                }
+                            }
+                            let mut verified_name = String::new();
+                            let mut is_business = false;
+                            if let Some(info) = usync_map.get(j) {
+                                is_business = info.is_business;
+                                if let Some(ref vn) = info.verified_name {
+                                    if let Some(ref name) = vn.name {
+                                        if !name.trim().is_empty() {
+                                            verified_name = name.trim().to_string();
+                                        }
+                                    }
+                                }
+                                if phone.is_empty() {
+                                    if let Some(ref pn) = info.pn_jid {
+                                        phone = pn.user.to_string();
+                                    }
+                                }
+                            }
+                            if !phone.is_empty() || !verified_name.is_empty() {
+                                out.push(json!({
+                                    "jid": j.to_string(),
+                                    "phone": phone,
+                                    "verifiedName": verified_name,
+                                    "isBusiness": is_business,
+                                }));
+                            }
+                        }
+                    }
+                    Ok(serde_json::to_vec(&json!({ "ok": true, "users": out }))?)
                 }
                 "POST_VIDEO_STATUS" => {
                     let path = cmd

@@ -73,6 +73,7 @@ data class WaHistoryMsg(
 
 sealed interface WaEvent {
     data class Connected(val pushName: String) : WaEvent
+    data class SelfPushName(val name: String) : WaEvent
     data class Reconnecting(val attempt: Int, val reason: String = "") : WaEvent
     data class Stopped(val reason: String) : WaEvent
     data class QrCode(val code: String) : WaEvent
@@ -139,7 +140,10 @@ sealed interface WaEvent {
         val authorName: String,
         val previewText: String,
         val timestampMs: Long,
-        val isMine: Boolean
+        val isMine: Boolean,
+        val rawProtoBase64: String? = null,
+        val mediaType: String? = null,
+        val mimeType: String? = null
     ) : WaEvent
 
     data class PresenceUpdate(
@@ -333,6 +337,7 @@ class RustWaBridgeClient : WaBridge {
                     _connectionState.value = ConnectionState.CONNECTED
                     WaEvent.Connected(payload.optString("pushName"))
                 }
+                "SELF_PUSH_NAME" -> WaEvent.SelfPushName(payload.optString("pushName"))
                 "RECONNECTING" -> {
                     _connectionState.value = ConnectionState.RECONNECTING
                     WaEvent.Reconnecting(
@@ -472,8 +477,11 @@ class RustWaBridgeClient : WaBridge {
                     authorJid = payload.optString("authorJid"),
                     authorName = payload.optString("authorName"),
                     previewText = payload.optString("previewText"),
-                    timestampMs = payload.optLong("ts"),
-                    isMine = payload.optBoolean("isMine")
+                    timestampMs = payload.optLong("ts").takeIf { it > 0L } ?: payload.optLong("timestampMs"),
+                    isMine = payload.optBoolean("isMine"),
+                    rawProtoBase64 = payload.optString("rawProtoBase64").takeIf { it.isNotBlank() },
+                    mediaType = payload.optString("mediaType").takeIf { it.isNotBlank() },
+                    mimeType = payload.optString("mimeType").takeIf { it.isNotBlank() }
                 )
                 "TYPING" -> WaEvent.TypingUpdate(
                     chatJid = payload.optString("chatJid"),

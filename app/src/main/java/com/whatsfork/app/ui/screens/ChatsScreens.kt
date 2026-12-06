@@ -99,6 +99,7 @@ import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.preferences.UserPreferences
 import com.whatsfork.app.data.repository.HistorySyncUiState
 import com.whatsfork.app.ui.components.FloatingPillHeader
+import com.whatsfork.app.ui.components.bouncyPress
 import com.whatsfork.app.ui.theme.LocalWhatsForkSemantics
 import com.whatsfork.app.ui.theme.WhatsForkRadii
 import com.whatsfork.app.ui.theme.googleMessagesAvatarColors
@@ -425,6 +426,7 @@ fun ChatsRoot(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 52.dp)
+                                    .bouncyPress(0.98f)
                                     .clickable(onClick = onArchivedClick)
                                     .padding(horizontal = 20.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -619,6 +621,7 @@ fun ChatRow(
                 if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
                 else androidx.compose.ui.graphics.Color.Transparent
             )
+            .bouncyPress(0.985f)
             .semantics { contentDescription = "Chat with $formattedTitle" }
             .combinedClickable(
                 onClick = onClick,

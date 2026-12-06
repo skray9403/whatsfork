@@ -82,12 +82,12 @@ fun CascadingMessageContextMenu(
     onReact: (String) -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
-    onRevokeForEveryone: () -> Unit = {}
+    onRevokeForEveryone: () -> Unit = {},
+    onInfo: () -> Unit = {}
 ) {
     val reducedMotion = LocalReducedMotion.current
     val haptic = LocalHapticFeedback.current
     var showMoreEmojis by remember { mutableStateOf(false) }
-    var showInfoRow by remember { mutableStateOf(false) }
 
     val pillScale = remember { Animatable(if (reducedMotion) 1f else 0.84f) }
     val overlayAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
@@ -319,8 +319,11 @@ fun CascadingMessageContextMenu(
                     }
                     ContextMenuRow(
                         icon = Icons.Outlined.Info,
-                        label = if (showInfoRow && timestampLabel.isNotBlank()) timestampLabel else "Info",
-                        onClick = { showInfoRow = !showInfoRow }
+                        label = "Info",
+                        onClick = {
+                            onDismiss()
+                            onInfo()
+                        }
                     )
                 }
             }
@@ -340,6 +343,7 @@ private fun ContextMenuRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .bouncyPress(0.97f)
             .clickable(onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically

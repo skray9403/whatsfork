@@ -53,6 +53,11 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+data class ReceiptTimestamps(
+    val deliveredAtMs: Long? = null,
+    val readAtMs: Long? = null
+)
+
 data class PresenceInfo(
     val available: Boolean,
     val lastSeenMs: Long? = null
@@ -117,6 +122,11 @@ class SyncRepository(
     val avatarPaths: StateFlow<Map<String, String>> = _avatarPaths.asStateFlow()
     private val avatarFetchSemaphore = Semaphore(4)
     private val attemptedAvatars = ConcurrentHashMap.newKeySet<String>()
+    private val receiptTimestamps = ConcurrentHashMap<String, ReceiptTimestamps>()
+
+    fun receiptTimestampsFor(msg: MessageEntity): ReceiptTimestamps? {
+        return msg.serverMsgId?.let { receiptTimestamps[it] } ?: receiptTimestamps[msg.clientMsgId]
+    }
 
     val connectionState: StateFlow<ConnectionState> = bridge.connectionState
     val activeChats: Flow<List<ChatEntity>> = db.chatDao().observeActiveChats()
@@ -689,7 +699,53 @@ class SyncRepository(
 
     fun statusImageFile(statusId: String): File? {
         val safe = statusId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-        return File(decryptedMediaCacheDir(), "status_${safe}.jpg").takeIf { it.exists() && it.length() > 0L }
+        val dir = decryptedMediaCacheDir()
+        return listOf("jpg", "png", "webp", "mp4")
+            .map { File(dir, "status_${safe}.$it") }
+            .firstOrNull { it.exists() && it.length() > 0L }
+    }
+
+    private fun statusProtoFile(statusId: String): File {
+        val safe = statusId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        return File(decryptedMediaCacheDir(), "status_${safe}.proto")
+    }
+
+    private fun statusMetaFile(statusId: String): File {
+        val safe = statusId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        return File(decryptedMediaCacheDir(), "status_${safe}.meta")
+    }
+
+    suspend fun ensureStatusMediaDownloaded(statusId: String): File? = withContext(Dispatchers.IO) {
+        statusImageFile(statusId)?.let { return@withContext it }
+        val protoFile = statusProtoFile(statusId)
+        if (!protoFile.exists() || protoFile.length() == 0L) return@withContext null
+        val rawProto = runCatching { protoFile.readText() }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: return@withContext null
+        val meta = runCatching { statusMetaFile(statusId).readText() }.getOrDefault("")
+        val parts = meta.split("|")
+        val mediaType = parts.getOrNull(0).orEmpty()
+        val mimeType = parts.getOrNull(1).orEmpty()
+        val ext = when {
+            mediaType == "video" || mimeType.startsWith("video/", ignoreCase = true) -> "mp4"
+            mimeType.contains("png", ignoreCase = true) -> "png"
+            mimeType.contains("webp", ignoreCase = true) -> "webp"
+            else -> "jpg"
+        }
+        val safe = statusId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        val dest = File(decryptedMediaCacheDir(), "status_${safe}.$ext")
+        val res = bridge.sendCommand(
+            type = "DOWNLOAD_MEDIA",
+            params = mapOf(
+                "rawProtoBase64" to rawProto,
+                "destCachePath" to dest.absolutePath
+            )
+        )
+        if (res.isSuccess && dest.exists() && dest.length() > 0L) {
+            dest
+        } else {
+            if (dest.exists() && dest.length() == 0L) dest.delete()
+            null
+        }
     }
 
     suspend fun postImageStatus(uri: Uri, caption: String): Result<Unit> = withContext(Dispatchers.IO) {
@@ -1298,7 +1354,79 @@ class SyncRepository(
                 }
             }
         }
-        updated
+        updated + resolveUnresolvedUserChats()
+    }
+
+    suspend fun resolveUnresolvedUserChats(): Int = withContext(Dispatchers.IO) {
+        val allChats = db.chatDao().getAllChatsOnce()
+        val targets = allChats.filter { chat ->
+            !chat.isGroup &&
+                !chat.jid.endsWith("@newsletter") &&
+                (chat.jid.endsWith("@lid") ||
+                    chat.displayName.startsWith("WhatsApp User", ignoreCase = true) ||
+                    ContactPhoneFormatter.isUnformattedNumericName(chat.displayName))
+        }.take(40)
+        if (targets.isEmpty()) return@withContext 0
+
+        val res = bridge.sendCommand(
+            type = "RESOLVE_USERS",
+            params = mapOf("jids" to JSONArray(targets.map { it.jid }))
+        )
+        val raw = res.getOrNull() ?: return@withContext 0
+        val arr = runCatching { JSONObject(raw).optJSONArray("users") }.getOrNull() ?: return@withContext 0
+        val chatByJid = targets.associateBy { it.jid }
+        val contactByPhoneKey = buildMap<String, String> {
+            _contacts.value.forEach { c ->
+                if (c.name.isNotBlank() && !ContactPhoneFormatter.isUnformattedNumericName(c.name)) {
+                    ContactPhoneFormatter.phoneLookupKeys(c.phone.ifBlank { c.jid }).forEach { k ->
+                        putIfAbsent(k, c.name)
+                    }
+                }
+            }
+        }
+        var resolvedCount = 0
+
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val jid = item.optString("jid").takeIf { it.isNotBlank() } ?: continue
+            val existing = chatByJid[jid] ?: continue
+            val phone = item.optString("phone").trim()
+            val verifiedName = item.optString("verifiedName").trim()
+
+            if (phone.isNotBlank() && jid.endsWith("@lid")) {
+                val pnJid = if (phone.contains("@")) phone else "$phone@s.whatsapp.net"
+                db.lidMappingDao().upsert(LidMappingEntity(lidJid = jid, phoneJid = pnJid))
+            }
+
+            val contactMatch = if (phone.isNotBlank()) {
+                ContactPhoneFormatter.phoneLookupKeys(phone).firstNotNullOfOrNull { contactByPhoneKey[it] }
+            } else null
+
+            val bestName = when {
+                !contactMatch.isNullOrBlank() -> contactMatch
+                verifiedName.isNotBlank() -> verifiedName
+                phone.isNotBlank() -> ContactPhoneFormatter.formatPhoneNumber(phone, isLid = false)
+                else -> ""
+            }
+            val bestPhone = if (phone.isNotBlank()) {
+                ContactPhoneFormatter.formatPhoneNumber(phone, isLid = false)
+            } else {
+                existing.phoneNumber
+            }
+
+            if (bestName.isNotBlank() && (bestName != existing.displayName || bestPhone != existing.phoneNumber)) {
+                db.chatDao().upsertChats(
+                    listOf(
+                        existing.copy(
+                            displayName = bestName,
+                            phoneNumber = bestPhone
+                        )
+                    )
+                )
+                resolvedCount++
+            }
+        }
+        resolvedCount
     }
 
     suspend fun downloadMedia(msg: MessageEntity): Result<File> = withContext(Dispatchers.IO) {
@@ -1515,11 +1643,22 @@ class SyncRepository(
                 attemptedAvatars.clear()
                 flushPendingOutbox()
                 ensureAvatarLoaded("me", preview = false, forceRefresh = true)
-                val showOnline = prefs.preferences.firstOrNull()?.showOnlinePresence ?: true
+                val currentPrefs = prefs.preferences.firstOrNull()
+                if (event.pushName.isNotBlank() && currentPrefs != null && currentPrefs.profileName.isBlank()) {
+                    prefs.setProfile(event.pushName.trim(), currentPrefs.profileAbout)
+                }
+                val showOnline = currentPrefs?.showOnlinePresence ?: true
                 if (!showOnline) {
                     scope.launch { setOnlinePresence(false) }
                 }
                 scope.launch { refreshBlocklist() }
+                scope.launch { resolveUnresolvedUserChats() }
+            }
+            is WaEvent.SelfPushName -> {
+                val currentPrefs = prefs.preferences.firstOrNull()
+                if (event.name.isNotBlank() && currentPrefs != null) {
+                    prefs.setProfile(event.name.trim(), currentPrefs.profileAbout)
+                }
             }
             is WaEvent.LinkSuccess -> prefs.setLinked(linked = true, showLoggedOutBanner = false)
             is WaEvent.LoggedOut14d -> handleLoggedOutPreservingArchive()
@@ -1667,18 +1806,34 @@ class SyncRepository(
                 db.messageDao().setReaction(event.targetMsgId, event.emoji)
             }
             is WaEvent.StatusUpdate -> {
+                val cleanPreview = event.previewText.ifBlank {
+                    when (event.mediaType) {
+                        "image" -> "Photo status"
+                        "video" -> "Video status"
+                        else -> "Status update"
+                    }
+                }
                 db.statusDao().upsertStatuses(
                     listOf(
                         StatusEntity(
                             id = event.id,
                             authorJid = event.authorJid,
                             authorName = event.authorName,
-                            previewText = event.previewText,
+                            previewText = cleanPreview,
                             timestampMs = event.timestampMs,
                             isMine = event.isMine
                         )
                     )
                 )
+                if (!event.rawProtoBase64.isNullOrBlank() && event.id.isNotBlank()) {
+                    runCatching {
+                        statusProtoFile(event.id).writeText(event.rawProtoBase64)
+                        statusMetaFile(event.id).writeText("${event.mediaType.orEmpty()}|${event.mimeType.orEmpty()}")
+                    }
+                    if (event.mediaType == "image") {
+                        scope.launch { ensureStatusMediaDownloaded(event.id) }
+                    }
+                }
             }
             is WaEvent.PresenceUpdate -> {
                 _presenceByChat.value = _presenceByChat.value + (
@@ -1774,7 +1929,19 @@ class SyncRepository(
                     "delivered", "delivery" -> OutboxStatus.DELIVERED
                     else -> OutboxStatus.SENT
                 }
+                val now = System.currentTimeMillis()
                 if (event.msgIds.isNotEmpty()) {
+                    event.msgIds.forEach { id ->
+                        val prev = receiptTimestamps[id] ?: ReceiptTimestamps()
+                        receiptTimestamps[id] = when (targetStatus) {
+                            OutboxStatus.READ -> prev.copy(
+                                deliveredAtMs = prev.deliveredAtMs ?: now,
+                                readAtMs = now
+                            )
+                            OutboxStatus.DELIVERED -> prev.copy(deliveredAtMs = prev.deliveredAtMs ?: now)
+                            else -> prev
+                        }
+                    }
                     db.messageDao().updateReceiptByServerIds(event.msgIds, targetStatus)
                 }
             }

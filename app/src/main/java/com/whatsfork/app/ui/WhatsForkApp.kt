@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
@@ -231,12 +233,22 @@ fun WhatsForkApp(
         }
     }
     var activeTab by remember { mutableStateOf(RootTab.CHATS) }
+    val homePagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var predictiveBackEdge by remember { mutableStateOf(BackEventCompat.EDGE_LEFT) }
 
     val currentRoute = backStack.last()
     val previousRoute = backStack.getOrNull(backStack.lastIndex - 1) ?: AppRoute.Chats
-    val canGoBack = backStack.size > 1
+
+    LaunchedEffect(homePagerState.currentPage, currentRoute) {
+        if (currentRoute is AppRoute.Chats) {
+            activeTab = if (homePagerState.currentPage == 1) RootTab.STATUS else RootTab.CHATS
+        }
+    }
+
+    val canGoBack = backStack.size > 1 ||
+        currentRoute is AppRoute.Settings ||
+        (currentRoute is AppRoute.Chats && homePagerState.currentPage == 1)
 
     PredictiveBackHandler(enabled = canGoBack) { progressFlow ->
         try {
@@ -245,7 +257,17 @@ fun WhatsForkApp(
                 predictiveBackEdge = backEvent.swipeEdge
             }
             predictiveBackProgress = 0f
-            if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+            when {
+                backStack.size > 1 -> backStack.removeAt(backStack.lastIndex)
+                currentRoute is AppRoute.Settings -> {
+                    activeTab = RootTab.CHATS
+                    backStack.clear()
+                    backStack.add(AppRoute.Chats)
+                }
+                currentRoute is AppRoute.Chats && homePagerState.currentPage == 1 -> {
+                    scope.launch { homePagerState.animateScrollToPage(0) }
+                }
+            }
         } catch (_: CancellationException) {
             predictiveBackProgress = 0f
         }
@@ -357,6 +379,19 @@ fun WhatsForkApp(
                         ) { route ->
                         when (route) {
                             AppRoute.Chats -> {
+                                var isLoadingChannels by remember { mutableStateOf(false) }
+                                LaunchedEffect(homePagerState.currentPage) {
+                                    if (homePagerState.currentPage == 1 && channels.isEmpty()) {
+                                        isLoadingChannels = true
+                                        app.syncRepository.refreshChannels()
+                                        isLoadingChannels = false
+                                    }
+                                }
+                                HorizontalPager(
+                                    state = homePagerState,
+                                    modifier = Modifier.fillMaxSize()
+                                ) { page ->
+                                    if (page == 0) {
                                 val navigator = rememberListDetailPaneScaffoldNavigator<String>()
                                 ListDetailPaneScaffold(
                                     directive = navigator.scaffoldDirective,
@@ -393,12 +428,9 @@ fun WhatsForkApp(
                                                 },
                                                 onStartChatClick = { backStack.add(AppRoute.ContactPicker) },
                                                 onStatusClick = {
-                                                    activeTab = RootTab.STATUS
-                                                    backStack.add(AppRoute.Status)
+                                                    scope.launch { homePagerState.animateScrollToPage(1) }
                                                 },
                                                 onSettingsClick = {
-                                                    activeTab = RootTab.SETTINGS
-                                                    backStack.clear()
                                                     backStack.add(AppRoute.Settings)
                                                 },
                                                 onPinChats = { jids, pin ->
@@ -497,12 +529,55 @@ fun WhatsForkApp(
                                                     },
                                                     onOpenMedia = handleOpenMedia,
                                                     onOpenChatInfo = { backStack.add(AppRoute.ChatInfo(selectedJid)) },
+                                                    receiptTimestampsProvider = { m -> app.syncRepository.receiptTimestampsFor(m) },
                                                     onBack = { scope.launch { navigator.navigateBack() } }
                                                 )
                                             }
                                         }
                                     }
                                 )
+                                    } else {
+                                        StatusRoot(
+                                            statuses = statuses,
+                                            channels = channels,
+                                            avatarPaths = avatarPaths,
+                                            isLoadingChannels = isLoadingChannels,
+                                            onRequestAvatar = { key -> app.syncRepository.ensureAvatarLoaded(key, preview = true) },
+                                            onOpenStatus = { st ->
+                                                scope.launch { app.syncRepository.markStatusViewed(st.id) }
+                                                backStack.add(AppRoute.StatusViewer(st))
+                                            },
+                                            onCreateStatus = { backStack.add(AppRoute.StatusComposer) },
+                                            onRefreshChannels = {
+                                                scope.launch {
+                                                    isLoadingChannels = true
+                                                    val res = app.syncRepository.refreshChannels()
+                                                    isLoadingChannels = false
+                                                    if (res.isFailure) {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Couldn't load channels: ${res.exceptionOrNull()?.message ?: "error"}",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                            },
+                                            onJoinChannel = { code ->
+                                                scope.launch {
+                                                    val res = app.syncRepository.joinChannelByInvite(code)
+                                                    res.onSuccess { ch ->
+                                                        Toast.makeText(context, "Followed ${ch.name}", Toast.LENGTH_SHORT).show()
+                                                    }.onFailure { err ->
+                                                        Toast.makeText(context, "Failed: ${err.message ?: "error"}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            },
+                                            onOpenChannel = { ch ->
+                                                backStack.add(AppRoute.ChannelDetail(ch.jid))
+                                            }
+                                        )
+                                    }
+                                }
                             }
                             is AppRoute.ChatDetail -> {
                                 val chat by app.syncRepository.observeChat(route.chatJid).collectAsState(initial = null)
@@ -579,6 +654,7 @@ fun WhatsForkApp(
                                     onOpenChatInfo = { backStack.add(AppRoute.ChatInfo(route.chatJid)) },
                                     onOpenMediaDocsLinks = { backStack.add(AppRoute.ChatMediaDocsLinks(route.chatJid)) },
                                     wallpaperUri = prefs.effectiveWallpaperForChat(route.chatJid),
+                                    receiptTimestampsProvider = { m -> app.syncRepository.receiptTimestampsFor(m) },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                             }
@@ -776,6 +852,17 @@ fun WhatsForkApp(
                             is AppRoute.MediaViewer -> MediaViewerOverlay(
                                 mediaPath = route.path,
                                 label = route.label,
+                                onSaveToGallery = { path ->
+                                    val file = File(path)
+                                    val ext = file.extension.lowercase()
+                                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "image/jpeg"
+                                    runCatching {
+                                        app.syncRepository.saveMediaToDeviceGallery(file, mime)
+                                        Toast.makeText(context, "Saved to Gallery", Toast.LENGTH_SHORT).show()
+                                    }.onFailure {
+                                        Toast.makeText(context, "Couldn't save image", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
                                 onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                             )
                             AppRoute.Search -> {
@@ -866,6 +953,38 @@ fun WhatsForkApp(
                             is AppRoute.StatusViewer -> StatusViewerOverlay(
                                 status = route.status,
                                 imagePath = app.syncRepository.statusImageFile(route.status.id)?.absolutePath,
+                                onEnsureMedia = {
+                                    app.syncRepository.ensureStatusMediaDownloaded(route.status.id)?.absolutePath
+                                },
+                                onSaveToGallery = { path ->
+                                    val file = File(path)
+                                    val ext = file.extension.lowercase()
+                                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                                        ?: if (ext == "mp4") "video/mp4" else "image/jpeg"
+                                    runCatching {
+                                        app.syncRepository.saveMediaToDeviceGallery(file, mime)
+                                        Toast.makeText(context, "Saved to Gallery", Toast.LENGTH_SHORT).show()
+                                    }.onFailure {
+                                        Toast.makeText(context, "Couldn't save status media", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onOpenExternalVideo = { path ->
+                                    runCatching {
+                                        val file = File(path)
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            file
+                                        )
+                                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(uri, "video/*")
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, "Play status video"))
+                                    }.onFailure {
+                                        Toast.makeText(context, "No video player found", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
                                 onDelete = if (route.status.isMine) {
                                     {
                                         scope.launch {
@@ -1111,13 +1230,13 @@ fun WhatsForkApp(
                                 activeTab = activeTab,
                                 onSelectTab = { tab ->
                                     activeTab = tab
-                                    backStack.clear()
-                                    backStack.add(
-                                        when (tab) {
-                                            RootTab.STATUS -> AppRoute.Status
-                                            else -> AppRoute.Chats
-                                        }
-                                    )
+                                    if (currentRoute !is AppRoute.Chats) {
+                                        backStack.clear()
+                                        backStack.add(AppRoute.Chats)
+                                    }
+                                    scope.launch {
+                                        homePagerState.animateScrollToPage(if (tab == RootTab.STATUS) 1 else 0)
+                                    }
                                 },
                                 onActionClick = {
                                     when (activeTab) {

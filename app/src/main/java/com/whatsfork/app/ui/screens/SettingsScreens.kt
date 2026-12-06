@@ -79,6 +79,7 @@ import com.whatsfork.app.data.preferences.ThemeMode
 import com.whatsfork.app.data.preferences.UserPreferences
 import com.whatsfork.app.service.WhatsForkForegroundService
 import com.whatsfork.app.ui.components.FloatingPillHeader
+import com.whatsfork.app.ui.components.bouncyPress
 import com.whatsfork.app.ui.theme.WhatsForkRadii
 import com.whatsfork.app.util.ContactPhoneFormatter
 import java.io.File
@@ -381,6 +382,7 @@ private fun SettingsListRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
+            .bouncyPress(0.98f)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically

@@ -53,7 +53,11 @@ import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.MoreVert
@@ -133,10 +137,13 @@ import coil3.compose.AsyncImage
 import com.whatsfork.app.bridge.WaGroupInfo
 import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.db.MessageEntity
+import com.whatsfork.app.data.db.OutboxStatus
 import com.whatsfork.app.data.repository.PresenceInfo
+import com.whatsfork.app.data.repository.ReceiptTimestamps
 import com.whatsfork.app.media.VoiceNotePlayer
 import com.whatsfork.app.media.VoiceNoteRecorder
 import com.whatsfork.app.ui.components.CascadingMessageContextMenu
+import com.whatsfork.app.ui.components.bouncyPress
 import com.whatsfork.app.ui.components.FloatingPillHeader
 import com.whatsfork.app.ui.components.WhatsForkMessageBubble
 import com.whatsfork.app.ui.components.formatBubbleTime
@@ -167,6 +174,7 @@ fun ChatDetailScreen(
     starredMessageIds: Set<String> = emptySet(),
     onStarMessage: (MessageEntity, Boolean) -> Unit = { _, _ -> },
     onVotePoll: (MessageEntity, List<String>) -> Unit = { _, _ -> },
+    receiptTimestampsProvider: (MessageEntity) -> ReceiptTimestamps? = { null },
     onTypingChange: (Boolean) -> Unit,
     onRetryUndecryptable: (MessageEntity) -> Unit,
     onOpenMedia: (MessageEntity) -> Unit,
@@ -190,6 +198,7 @@ fun ChatDetailScreen(
     var showAttachSheet by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
     var votingPollMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var infoSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
@@ -897,7 +906,8 @@ fun ChatDetailScreen(
                     Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                 },
                 onDelete = { onDeleteMessage(msg.clientMsgId) },
-                onRevokeForEveryone = { onRevokeMessage(msg.clientMsgId) }
+                onRevokeForEveryone = { onRevokeMessage(msg.clientMsgId) },
+                onInfo = { infoSheetMsg = msg }
             )
         }
     }
@@ -1123,6 +1133,92 @@ fun ChatDetailScreen(
         )
     }
 
+    infoSheetMsg?.let { infoMsg ->
+        val receipts = receiptTimestampsProvider(infoMsg)
+        val fullFmt = remember { SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault()) }
+        val sentText = if (infoMsg.timestampMs > 0L) fullFmt.format(Date(infoMsg.timestampMs)) else "Unknown"
+        val deliveredText = when {
+            !infoMsg.fromMe -> sentText
+            receipts?.deliveredAtMs != null -> fullFmt.format(Date(receipts.deliveredAtMs))
+            infoMsg.outboxStatus == OutboxStatus.DELIVERED || infoMsg.outboxStatus == OutboxStatus.READ -> "Delivered"
+            infoMsg.outboxStatus == OutboxStatus.SENT -> "Sent to server"
+            infoMsg.outboxStatus == OutboxStatus.FAILED -> "Failed to send"
+            else -> "Pending"
+        }
+        val readText = when {
+            !infoMsg.fromMe -> "Opened on this device"
+            receipts?.readAtMs != null -> fullFmt.format(Date(receipts.readAtMs))
+            infoMsg.outboxStatus == OutboxStatus.READ -> "Read"
+            else -> "Not yet read"
+        }
+        ModalBottomSheet(
+            onDismissRequest = { infoSheetMsg = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Message info",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        text = infoMsg.body.ifBlank { infoMsg.fileName ?: infoMsg.mediaLabel ?: "Message" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        MessageInfoRow(
+                            icon = Icons.Rounded.Schedule,
+                            label = if (infoMsg.fromMe) "Sent" else "Received",
+                            value = sentText
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        MessageInfoRow(
+                            icon = Icons.Rounded.DoneAll,
+                            label = "Delivered",
+                            value = deliveredText
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
+                        MessageInfoRow(
+                            icon = Icons.Rounded.CheckCircle,
+                            label = "Read / Viewed",
+                            value = readText,
+                            highlight = infoMsg.outboxStatus == OutboxStatus.READ
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     failedSheetMsg?.let { failed ->
         ModalBottomSheet(onDismissRequest = { failedSheetMsg = null }) {
             Column(
@@ -1164,9 +1260,46 @@ fun ChatDetailScreen(
 }
 
 @Composable
+private fun MessageInfoRow(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    highlight: Boolean = false
+) {
+    val semantics = LocalWhatsForkSemantics.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (highlight) semantics.receiptRead else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
 fun MediaViewerOverlay(
     mediaPath: String?,
     label: String,
+    onSaveToGallery: ((String) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1192,6 +1325,17 @@ fun MediaViewerOverlay(
                 title = label,
                 leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
                 onLeadingClick = onBack,
+                trailingContent = {
+                    if (!mediaPath.isNullOrBlank() && onSaveToGallery != null) {
+                        IconButton(onClick = { onSaveToGallery(mediaPath) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "Save to gallery",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                },
                 modifier = Modifier.align(Alignment.TopCenter)
             )
         }
@@ -1975,7 +2119,8 @@ private fun ChatInfoPillAction(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp),
+                .height(54.dp)
+                .bouncyPress(0.95f),
             shape = CircleShape,
             color = if (active) {
                 MaterialTheme.colorScheme.primaryContainer
@@ -2021,6 +2166,7 @@ private fun ChatInfoListRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            .bouncyPress(0.98f)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically

@@ -34,6 +34,8 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -75,6 +77,7 @@ import com.whatsfork.app.data.db.StatusEntity
 import com.whatsfork.app.data.repository.ChannelInfo
 import com.whatsfork.app.data.repository.ChannelMessageInfo
 import com.whatsfork.app.ui.components.FloatingPillHeader
+import com.whatsfork.app.ui.components.bouncyPress
 import com.whatsfork.app.ui.theme.LocalWhatsForkSemantics
 import com.whatsfork.app.ui.theme.WhatsForkRadii
 import java.io.File
@@ -236,6 +239,7 @@ fun StatusRoot(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 68.dp)
+                                        .bouncyPress(0.98f)
                                         .clickable { onOpenStatus(status) }
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -384,6 +388,7 @@ fun StatusRoot(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 68.dp)
+                                        .bouncyPress(0.98f)
                                         .clickable { onOpenChannel(channel) }
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -501,16 +506,32 @@ fun StatusRoot(
 fun StatusViewerOverlay(
     status: StatusEntity,
     imagePath: String? = null,
+    onEnsureMedia: (suspend () -> String?)? = null,
+    onSaveToGallery: ((String) -> Unit)? = null,
+    onOpenExternalVideo: ((String) -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var progress by remember(status.id) { mutableFloatStateOf(0f) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var resolvedPath by remember(status.id, imagePath) { mutableStateOf(imagePath) }
+    var isLoadingMedia by remember(status.id) { mutableStateOf(false) }
 
-    LaunchedEffect(status.id, confirmDelete) {
-        if (confirmDelete) return@LaunchedEffect
-        val totalMs = 5500L
+    LaunchedEffect(status.id) {
+        if (resolvedPath.isNullOrBlank() && onEnsureMedia != null) {
+            isLoadingMedia = true
+            val fetched = onEnsureMedia()
+            if (!fetched.isNullOrBlank()) {
+                resolvedPath = fetched
+            }
+            isLoadingMedia = false
+        }
+    }
+
+    LaunchedEffect(status.id, confirmDelete, isLoadingMedia) {
+        if (confirmDelete || isLoadingMedia) return@LaunchedEffect
+        val totalMs = 6500L
         val stepMs = 50L
         val startProgress = progress
         var elapsed = (startProgress * totalMs).toLong()
@@ -521,6 +542,9 @@ fun StatusViewerOverlay(
         }
         onBack()
     }
+
+    val mediaFile = resolvedPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+    val isVideoFile = mediaFile?.extension?.lowercase(Locale.US) in setOf("mp4", "mkv", "3gp", "webm")
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -541,13 +565,24 @@ fun StatusViewerOverlay(
                 onLeadingClick = onBack,
                 containerColor = MaterialTheme.colorScheme.surface,
                 trailingContent = {
-                    if (status.isMine && onDelete != null) {
-                        IconButton(onClick = { confirmDelete = true }) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Delete status",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (mediaFile != null && onSaveToGallery != null) {
+                            IconButton(onClick = { onSaveToGallery(mediaFile.absolutePath) }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Save status media",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        if (status.isMine && onDelete != null) {
+                            IconButton(onClick = { confirmDelete = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Delete status",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
@@ -555,54 +590,120 @@ fun StatusViewerOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(24.dp),
+                    .padding(20.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (!imagePath.isNullOrBlank() && File(imagePath).exists()) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        AsyncImage(
-                            model = File(imagePath),
-                            contentDescription = "Status photo",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .clip(RoundedCornerShape(24.dp))
-                        )
-                        val cleanCaption = status.previewText.removePrefix("Photo · ").takeIf {
-                            status.previewText.startsWith("Photo · ") && it.isNotBlank()
+                when {
+                    isLoadingMedia -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator()
+                            Text(
+                                text = "Loading status media…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        if (cleanCaption != null) {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    }
+                    mediaFile != null && isVideoFile -> {
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
+                                Surface(
+                                    modifier = Modifier.size(64.dp),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Videocam,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = cleanCaption,
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    text = status.previewText.ifBlank { "Video status" },
+                                    style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    textAlign = TextAlign.Center
                                 )
+                                if (onOpenExternalVideo != null) {
+                                    FilledTonalButton(
+                                        onClick = { onOpenExternalVideo(mediaFile.absolutePath) },
+                                        shape = CircleShape
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Play video")
+                                    }
+                                }
                             }
                         }
                     }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = status.previewText,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 40.dp)
-                        )
+                    mediaFile != null -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            AsyncImage(
+                                model = mediaFile,
+                                contentDescription = "Status photo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(24.dp))
+                            )
+                            val cleanCaption = status.previewText
+                                .removePrefix("Photo · ")
+                                .removePrefix("Video · ")
+                                .trim()
+                                .takeIf {
+                                    it.isNotBlank() &&
+                                        !it.equals("[Photo]", ignoreCase = true) &&
+                                        !it.equals("Photo status", ignoreCase = true)
+                                }
+                            if (cleanCaption != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Text(
+                                        text = cleanCaption,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = status.previewText,
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 40.dp)
+                            )
+                        }
                     }
                 }
             }
