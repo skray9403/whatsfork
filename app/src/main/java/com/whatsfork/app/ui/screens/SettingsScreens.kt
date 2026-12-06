@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,18 +30,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MarkChatRead
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -80,6 +84,7 @@ import com.whatsfork.app.data.preferences.UserPreferences
 import com.whatsfork.app.service.WhatsForkForegroundService
 import com.whatsfork.app.ui.components.FloatingPillHeader
 import com.whatsfork.app.ui.components.bouncyPress
+import com.whatsfork.app.ui.components.segmentedCardShape
 import com.whatsfork.app.ui.theme.WhatsForkRadii
 import com.whatsfork.app.util.ContactPhoneFormatter
 import java.io.File
@@ -96,13 +101,24 @@ enum class SettingsSubRoute(val title: String) {
     ABOUT("About & Safety")
 }
 
+private data class SettingsHubEntry(
+    val title: String,
+    val subtitle: String? = null,
+    val badge: String? = null,
+    val icon: ImageVector,
+    val onClick: () -> Unit
+)
+
 @Composable
 fun SettingsRoot(
     prefs: UserPreferences,
     avatarPath: String?,
     connectionState: ConnectionState,
+    archivedCount: Int = 0,
     onRequestOwnAvatar: () -> Unit = {},
     onOpenSubRoute: (SettingsSubRoute) -> Unit,
+    onOpenArchived: () -> Unit = {},
+    onMarkAllRead: () -> Unit = {},
     onSyncContacts: suspend () -> Int = { 0 },
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -130,33 +146,114 @@ fun SettingsRoot(
         }
     }
 
+    val triggerContactSync: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            scope.launch {
+                val count = onSyncContacts()
+                Toast.makeText(
+                    context,
+                    if (count > 0) "Synced contacts ($count chats updated)" else "Contacts already up to date",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+
     val connectionLabel = connectionState.name.lowercase().replaceFirstChar { it.uppercase() }
     val themeLabel = prefs.themeMode.name.lowercase().replaceFirstChar { it.uppercase() }
+
+    val quickEntries = listOf(
+        SettingsHubEntry(
+            title = "Archived",
+            badge = archivedCount.takeIf { it > 0 }?.toString(),
+            icon = Icons.Outlined.Archive,
+            onClick = onOpenArchived
+        ),
+        SettingsHubEntry(
+            title = "Mark all as read",
+            icon = Icons.Outlined.MarkChatRead,
+            onClick = {
+                onMarkAllRead()
+                Toast.makeText(context, "All chats marked as read", Toast.LENGTH_SHORT).show()
+            }
+        )
+    )
+
+    val preferenceEntries = listOf(
+        SettingsHubEntry(
+            title = SettingsSubRoute.CHATS.title,
+            subtitle = "Themes, wallpaper, font size & custom lists",
+            icon = Icons.Outlined.ChatBubbleOutline,
+            onClick = { onOpenSubRoute(SettingsSubRoute.CHATS) }
+        ),
+        SettingsHubEntry(
+            title = SettingsSubRoute.APPEARANCE.title,
+            subtitle = "$themeLabel theme & motion",
+            icon = Icons.Outlined.Palette,
+            onClick = { onOpenSubRoute(SettingsSubRoute.APPEARANCE) }
+        ),
+        SettingsHubEntry(
+            title = SettingsSubRoute.NOTIFICATIONS.title,
+            subtitle = "Tones, reactions, high priority & channels",
+            icon = Icons.Outlined.Notifications,
+            onClick = { onOpenSubRoute(SettingsSubRoute.NOTIFICATIONS) }
+        ),
+        SettingsHubEntry(
+            title = SettingsSubRoute.PRIVACY.title,
+            subtitle = "Receipts, presence, blocked contacts & app lock",
+            icon = Icons.Outlined.Lock,
+            onClick = { onOpenSubRoute(SettingsSubRoute.PRIVACY) }
+        )
+    )
+
+    val deviceEntries = listOf(
+        SettingsHubEntry(
+            title = SettingsSubRoute.STORAGE.title,
+            subtitle = "Connection: $connectionLabel · Cache & battery",
+            icon = Icons.Outlined.Storage,
+            onClick = { onOpenSubRoute(SettingsSubRoute.STORAGE) }
+        ),
+        SettingsHubEntry(
+            title = SettingsSubRoute.ABOUT.title,
+            subtitle = "On-device bridge, risks & scope",
+            icon = Icons.Outlined.Info,
+            onClick = { onOpenSubRoute(SettingsSubRoute.ABOUT) }
+        )
+    )
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         FloatingPillHeader(
             title = "Settings",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
             onLeadingClick = onBack,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
         )
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Emphasized Hero Profile Card
+            // Crisp Google Messages-style Hero Profile Card
             item(key = "hero_profile") {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenSubRoute(SettingsSubRoute.PROFILE) },
-                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                        .bouncyPress(0.98f),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    onClick = { onOpenSubRoute(SettingsSubRoute.PROFILE) }
                 ) {
                     Row(
                         modifier = Modifier
@@ -164,25 +261,44 @@ fun SettingsRoot(
                             .padding(horizontal = 16.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            modifier = Modifier.size(64.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (!avatarPath.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = File(avatarPath),
-                                        contentDescription = "Your profile photo",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
+                        Box(modifier = Modifier.size(60.dp)) {
+                            Surface(
+                                modifier = Modifier.fillMaxSize(),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (!avatarPath.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = File(avatarPath),
+                                            contentDescription = "Your profile photo",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Person,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(22.dp),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shadowElevation = 1.dp
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Person,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(32.dp)
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = "Edit profile",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(13.dp)
                                     )
                                 }
                             }
@@ -193,13 +309,9 @@ fun SettingsRoot(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Your Profile",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
                                 text = prefs.profileName.ifBlank { "Set your name" },
                                 style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -211,141 +323,124 @@ fun SettingsRoot(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "Edit profile",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
-                            )
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
 
-            // Filled tonal Sync Device Contacts action
-            item(key = "sync_contacts_pill") {
-                Spacer(Modifier.height(10.dp))
-                FilledTonalButton(
-                    onClick = {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.READ_CONTACTS
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (granted) {
-                            scope.launch {
-                                val count = onSyncContacts()
-                                Toast.makeText(
-                                    context,
-                                    if (count > 0) "Synced contacts ($count chats updated)" else "Contacts already up to date",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        } else {
-                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                        }
-                    },
-                    shape = CircleShape,
+            // Full-rounded Sync Device Contacts action card
+            item(key = "sync_contacts_card") {
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 50.dp)
+                        .bouncyPress(0.98f),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    onClick = triggerContactSync
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Sync,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text("Sync device contacts")
-                }
-            }
-
-            // PREFERENCES (single grouped container)
-            item(key = "section_preferences") {
-                SettingsSectionHeader("PREFERENCES")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    Column {
-                        SettingsListRow(
-                            title = SettingsSubRoute.CHATS.title,
-                            subtitle = "Themes, wallpaper, font size & custom lists",
-                            icon = Icons.Rounded.ChatBubbleOutline,
-                            onClick = { onOpenSubRoute(SettingsSubRoute.CHATS) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp)
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Sync,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
                         )
-                        SettingsDivider()
-                        SettingsListRow(
-                            title = SettingsSubRoute.APPEARANCE.title,
-                            subtitle = "$themeLabel theme & motion",
-                            icon = Icons.Rounded.Palette,
-                            onClick = { onOpenSubRoute(SettingsSubRoute.APPEARANCE) }
-                        )
-                        SettingsDivider()
-                        SettingsListRow(
-                            title = SettingsSubRoute.NOTIFICATIONS.title,
-                            subtitle = "Tones, reactions, high priority & channels",
-                            icon = Icons.Rounded.Notifications,
-                            onClick = { onOpenSubRoute(SettingsSubRoute.NOTIFICATIONS) }
+                        Spacer(Modifier.width(16.dp))
+                        Text(
+                            text = "Sync device contacts",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
             }
 
-            // SECURITY
-            item(key = "section_security") {
-                SettingsSectionHeader("SECURITY")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    SettingsListRow(
-                        title = SettingsSubRoute.PRIVACY.title,
-                        subtitle = "Receipts, presence, blocked contacts & app lock",
-                        icon = Icons.Rounded.Lock,
-                        onClick = { onOpenSubRoute(SettingsSubRoute.PRIVACY) }
-                    )
-                }
+            // Segmented Stack 1: Quick Hub Actions (Archived + Mark all as read)
+            item(key = "hub_quick_stack") {
+                SettingsSegmentedStack(entries = quickEntries)
             }
 
-            // DEVICE
-            item(key = "section_device") {
-                SettingsSectionHeader("DEVICE")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    SettingsListRow(
-                        title = SettingsSubRoute.STORAGE.title,
-                        subtitle = "Connection: $connectionLabel · Cache & battery",
-                        icon = Icons.Rounded.Storage,
-                        onClick = { onOpenSubRoute(SettingsSubRoute.STORAGE) }
-                    )
-                }
+            // Segmented Stack 2: Preferences & Privacy
+            item(key = "hub_prefs_stack") {
+                SettingsSegmentedStack(entries = preferenceEntries)
             }
 
-            // INFORMATION
-            item(key = "section_information") {
-                SettingsSectionHeader("INFORMATION")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
+            // Segmented Stack 3: Device & About
+            item(key = "hub_device_stack") {
+                SettingsSegmentedStack(entries = deviceEntries)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSegmentedStack(entries: List<SettingsHubEntry>) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        entries.forEachIndexed { index, entry ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bouncyPress(0.985f),
+                shape = segmentedCardShape(index, entries.size),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                onClick = entry.onClick
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = if (entry.subtitle != null) 64.dp else 56.dp)
+                        .padding(horizontal = 18.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SettingsListRow(
-                        title = SettingsSubRoute.ABOUT.title,
-                        subtitle = "On-device bridge, risks & scope",
-                        icon = Icons.Rounded.Info,
-                        onClick = { onOpenSubRoute(SettingsSubRoute.ABOUT) }
+                    Icon(
+                        imageVector = entry.icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
                     )
+                    Spacer(Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = entry.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!entry.subtitle.isNullOrBlank()) {
+                            Spacer(Modifier.height(1.dp))
+                            Text(
+                                text = entry.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (!entry.badge.isNullOrBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = entry.badge,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

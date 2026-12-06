@@ -49,7 +49,7 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.SentimentSatisfied
+import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -122,9 +122,10 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -204,7 +205,6 @@ fun ChatDetailScreen(
     var recordingSeconds by remember { mutableIntStateOf(0) }
     var playingMsgId by remember { mutableStateOf<String?>(null) }
 
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val recorder = remember(context) { VoiceNoteRecorder(context) }
     val voicePlayer = remember { VoiceNotePlayer() }
@@ -784,8 +784,8 @@ fun ChatDetailScreen(
                                         if (draftText.isEmpty()) {
                                             IconButton(onClick = { showPollDialog = true }) {
                                                 Icon(
-                                                    imageVector = Icons.Outlined.SentimentSatisfied,
-                                                    contentDescription = "Poll or quick actions",
+                                                    imageVector = Icons.Outlined.Poll,
+                                                    contentDescription = "Create poll",
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
@@ -902,7 +902,7 @@ fun ChatDetailScreen(
                 onVotePoll = { votingPollMsg = msg },
                 onReact = { emoji -> onReactMessage(msg.clientMsgId, emoji) },
                 onCopy = {
-                    clipboard.setText(AnnotatedString(msg.body))
+                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(ClipData.newPlainText("message", msg.body))
                     Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                 },
                 onDelete = { onDeleteMessage(msg.clientMsgId) },

@@ -1,30 +1,15 @@
 package com.whatsfork.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import android.Manifest
-import android.content.pm.PackageManager
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Contacts
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.core.content.ContextCompat
-import com.whatsfork.app.util.ContactPhoneFormatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,18 +26,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.DonutLarge
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Poll
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Person
@@ -82,16 +75,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import java.io.File
 import com.whatsfork.app.bridge.ConnectionState
 import com.whatsfork.app.bridge.WaContact
 import com.whatsfork.app.data.db.ChatEntity
@@ -100,29 +96,29 @@ import com.whatsfork.app.data.preferences.UserPreferences
 import com.whatsfork.app.data.repository.HistorySyncUiState
 import com.whatsfork.app.ui.components.FloatingPillHeader
 import com.whatsfork.app.ui.components.bouncyPress
+import com.whatsfork.app.ui.components.stripWhatsAppMarkdown
 import com.whatsfork.app.ui.theme.LocalWhatsForkSemantics
 import com.whatsfork.app.ui.theme.WhatsForkRadii
 import com.whatsfork.app.ui.theme.googleMessagesAvatarColors
-import kotlinx.coroutines.launch
+import com.whatsfork.app.util.ContactPhoneFormatter
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatsRoot(
     chats: List<ChatEntity>,
-    archivedCount: Int,
     historySyncState: HistorySyncUiState,
     connectionState: ConnectionState,
     listState: LazyListState,
     onChatClick: (String) -> Unit,
+    onPeekChat: (ChatEntity) -> Unit = {},
     onSearchClick: () -> Unit,
-    onArchivedClick: () -> Unit,
     onDiagnosticsClick: () -> Unit,
-    onStartChatClick: () -> Unit = {},
-    onStatusClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
     onPinChats: (Set<String>, Boolean) -> Unit = { _, _ -> },
     onMuteChats: (Set<String>, Boolean) -> Unit = { _, _ -> },
@@ -131,62 +127,36 @@ fun ChatsRoot(
     prefs: UserPreferences = UserPreferences(),
     avatarPaths: Map<String, String> = emptyMap(),
     onRequestAvatar: (String) -> Unit = {},
-    onSyncContacts: suspend () -> Int = { 0 },
     modifier: Modifier = Modifier
 ) {
     var activeFilter by remember { mutableStateOf("All") }
-    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var selectedJids by remember { mutableStateOf<Set<String>>(emptySet()) }
     val inSelectionMode = selectedJids.isNotEmpty()
     val semantics = LocalWhatsForkSemantics.current
     val scope = rememberCoroutineScope()
-    val contactsPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            scope.launch {
-                val count = onSyncContacts()
-                Toast.makeText(
-                    context,
-                    if (count > 0) "Synced contacts ($count chats updated)" else "Contacts synced",
-                    Toast.LENGTH_SHORT
-                ).show()
+
+    val unreadChatCount = remember(chats) { chats.count { it.unreadCount > 0 } }
+    val visibleChats = remember(chats, activeFilter, prefs.favouriteChatJids, prefs.customLists) {
+        when (activeFilter) {
+            "All" -> chats
+            "Unread" -> chats.filter { it.unreadCount > 0 }
+            "Favourites" -> chats.filter { it.jid in prefs.favouriteChatJids }
+            "Groups" -> chats.filter { it.isGroup }
+            "People" -> chats.filter { !it.isGroup }
+            else -> {
+                val jids = prefs.customLists[activeFilter].orEmpty()
+                chats.filter { it.jid in jids }
             }
-        } else {
-            Toast.makeText(context, "Contacts permission denied", Toast.LENGTH_SHORT).show()
         }
     }
-    val triggerContactSync: () -> Unit = {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_CONTACTS
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            scope.launch {
-                val count = onSyncContacts()
-                Toast.makeText(
-                    context,
-                    if (count > 0) "Synced contacts ($count chats updated)" else "Contacts already up to date",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        } else {
-            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-        }
-    }
-    val statusDotColor = when (connectionState) {
-        ConnectionState.CONNECTED -> semantics.statusConnected
-        ConnectionState.RECONNECTING -> semantics.statusReconnecting
-        ConnectionState.CLIENT_OUTDATED_405, ConnectionState.STOPPED -> semantics.statusOffline
-    }
+
     val isScrolled by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 80
         }
     }
     val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
-    val sizeSpatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntSize>()
 
     Box(
         modifier = modifier
@@ -194,7 +164,7 @@ fun ChatsRoot(
             .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Contextual selection top bar OR normal WhatsFork top bar on `surfaceContainer`
+            // Contextual selection bar OR clean Google Messages-style top bar on `surfaceContainer`
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -277,13 +247,25 @@ fun ChatsRoot(
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(statusDotColor)
-                        )
+                        if (connectionState != ConnectionState.CONNECTED) {
+                            Spacer(Modifier.width(8.dp))
+                            val statusTint = if (connectionState == ConnectionState.RECONNECTING) {
+                                semantics.statusReconnecting
+                            } else {
+                                semantics.statusOffline
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = statusTint.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = if (connectionState == ConnectionState.RECONNECTING) "Connecting" else "Offline",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusTint,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
 
                     IconButton(
@@ -299,16 +281,16 @@ fun ChatsRoot(
 
                     Spacer(Modifier.width(2.dp))
 
-                    // Profile / Settings circular avatar with crisp Material You ring
                     val ownAvatarPath = avatarPaths["me"]
                     LaunchedEffect(Unit) { onRequestAvatar("me") }
                     Surface(
                         modifier = Modifier
                             .size(36.dp)
+                            .bouncyPress(0.92f)
                             .semantics { contentDescription = "Settings and profile" },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
                         onClick = onSettingsClick
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -346,7 +328,7 @@ fun ChatsRoot(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 128.dp)
+                    contentPadding = PaddingValues(top = 10.dp, bottom = 128.dp)
                 ) {
                     if (connectionState == ConnectionState.CLIENT_OUTDATED_405) {
                         item(key = "banner_405") {
@@ -387,15 +369,16 @@ fun ChatsRoot(
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 6.dp),
                                 shape = RoundedCornerShape(WhatsForkRadii.BannerCard),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                color = MaterialTheme.colorScheme.surfaceContainerLow
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        val syncProgress = if (historySyncState.totalChats > 0) (historySyncState.syncedChats.toFloat() / historySyncState.totalChats.toFloat()).coerceIn(0f, 1f) else 0f
+                                        val syncProgress = if (historySyncState.totalChats > 0) {
+                                            (historySyncState.syncedChats.toFloat() / historySyncState.totalChats.toFloat()).coerceIn(0f, 1f)
+                                        } else 0f
                                         Text(
                                             text = "Syncing history (${historySyncState.syncedMessages} msgs)",
                                             style = MaterialTheme.typography.labelLarge
@@ -407,7 +390,9 @@ fun ChatsRoot(
                                         )
                                     }
                                     Spacer(Modifier.height(8.dp))
-                                    val barProgress = if (historySyncState.totalChats > 0) (historySyncState.syncedChats.toFloat() / historySyncState.totalChats.toFloat()).coerceIn(0f, 1f) else 0f
+                                    val barProgress = if (historySyncState.totalChats > 0) {
+                                        (historySyncState.syncedChats.toFloat() / historySyncState.totalChats.toFloat()).coerceIn(0f, 1f)
+                                    } else 0f
                                     LinearProgressIndicator(
                                         progress = { barProgress },
                                         modifier = Modifier
@@ -420,38 +405,7 @@ fun ChatsRoot(
                         }
                     }
 
-                    if (archivedCount > 0) {
-                        item(key = "archived_row") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .bouncyPress(0.98f)
-                                    .clickable(onClick = onArchivedClick)
-                                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Archive,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.width(16.dp))
-                                Text(
-                                    text = "Archived",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = archivedCount.toString(),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-
+                    // Borderless filled tonal M3E filter pills
                     item(key = "list_filter_chips") {
                         val chipLabels = remember(prefs.customLists) {
                             buildList {
@@ -468,24 +422,35 @@ fun ChatsRoot(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(chipLabels, key = { it }) { label ->
-                                FilterChip(
-                                    selected = activeFilter == label,
+                                val selected = activeFilter == label
+                                val displayLabel = if (label == "Unread" && unreadChatCount > 0) {
+                                    "Unread $unreadChatCount"
+                                } else {
+                                    label
+                                }
+                                Surface(
                                     onClick = { activeFilter = label },
-                                    label = { Text(label) }
-                                )
+                                    shape = CircleShape,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    modifier = Modifier.bouncyPress(0.95f)
+                                ) {
+                                    Text(
+                                        text = displayLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                    )
+                                }
                             }
-                        }
-                    }
-
-                    val visibleChats = when (activeFilter) {
-                        "All" -> chats
-                        "Unread" -> chats.filter { it.unreadCount > 0 }
-                        "Favourites" -> chats.filter { it.jid in prefs.favouriteChatJids }
-                        "Groups" -> chats.filter { it.isGroup }
-                        "People" -> chats.filter { !it.isGroup }
-                        else -> {
-                            val jids = prefs.customLists[activeFilter].orEmpty()
-                            chats.filter { it.jid in jids }
                         }
                     }
 
@@ -506,7 +471,7 @@ fun ChatsRoot(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Surface(
-                                        modifier = Modifier.size(56.dp),
+                                        modifier = Modifier.size(52.dp),
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.primaryContainer
                                     ) {
@@ -519,12 +484,16 @@ fun ChatsRoot(
                                         }
                                     }
                                     Text(
-                                        text = "No conversations yet",
+                                        text = if (activeFilter == "All") "No conversations yet" else "No $activeFilter chats",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "WhatsApp history syncs automatically in the background, or tap Start chat below.",
+                                        text = if (activeFilter == "All") {
+                                            "WhatsApp history syncs automatically in the background, or tap Start chat below."
+                                        } else {
+                                            "Switch back to All to see your other conversations."
+                                        },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -532,7 +501,7 @@ fun ChatsRoot(
                             }
                         }
                     } else {
-                        items(visibleChats, key = { it.jid }) { chat ->
+                        items(visibleChats, key = { it.jid }, contentType = { "chat_row" }) { chat ->
                             val isSelected = chat.jid in selectedJids
                             ChatRow(
                                 chat = chat,
@@ -549,6 +518,12 @@ fun ChatsRoot(
                                 onLongClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     selectedJids = if (isSelected) selectedJids - chat.jid else selectedJids + chat.jid
+                                },
+                                onAvatarLongClick = {
+                                    if (!inSelectionMode) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onPeekChat(chat)
+                                    }
                                 }
                             )
                         }
@@ -557,7 +532,6 @@ fun ChatsRoot(
             }
         }
 
-        // Unclipped scroll-to-top pill floating cleanly above the unified Yumeiro dock
         AnimatedVisibility(
             visible = isScrolled,
             enter = scaleIn(animationSpec = spatialSpec, initialScale = 0.7f) + fadeIn(),
@@ -574,7 +548,7 @@ fun ChatsRoot(
                         .semantics { contentDescription = "Scroll to top" },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shadowElevation = 4.dp,
+                    shadowElevation = 3.dp,
                     onClick = { scope.launch { listState.animateScrollToItem(0) } }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -592,8 +566,8 @@ fun ChatsRoot(
 }
 
 /**
- * 1:1 2026 Google Messages conversation row: 48dp circular avatar, bold unread title & 2-line preview,
- * short date/time stacked above a compact circular/pill unread count badge.
+ * 1:1 Google Messages M3E conversation row: 42dp optically balanced avatar (long-press to sneak-peek),
+ * tight title-to-preview lockup, inline media icon, crisp unread hierarchy, and compact 20dp badge.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -604,6 +578,7 @@ fun ChatRow(
     onRequestAvatar: (() -> Unit)? = null,
     isSelected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    onAvatarLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     LaunchedEffect(chat.jid) { onRequestAvatar?.invoke() }
@@ -613,13 +588,16 @@ fun ChatRow(
     val formattedTitle = remember(chat.displayName, chat.jid, chat.phoneNumber) {
         ContactPhoneFormatter.formatChatTitle(chat.displayName, chat.jid, chat.phoneNumber)
     }
+    val previewInfo = remember(chat.lastMessagePreview) {
+        parsePreviewIconAndText(chat.lastMessagePreview)
+    }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(
                 if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-                else androidx.compose.ui.graphics.Color.Transparent
+                else Color.Transparent
             )
             .bouncyPress(0.985f)
             .semantics { contentDescription = "Chat with $formattedTitle" }
@@ -627,14 +605,18 @@ fun ChatRow(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .heightIn(min = 76.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.Top
+            .heightIn(min = 68.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
             modifier = Modifier
-                .padding(top = 2.dp)
-                .size(48.dp),
+                .size(42.dp)
+                .clip(CircleShape)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onAvatarLongClick ?: onLongClick
+                ),
             shape = CircleShape,
             color = if (isSelected) MaterialTheme.colorScheme.primary else avatarBg
         ) {
@@ -644,7 +626,7 @@ fun ChatRow(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = "Selected",
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                     !avatarPath.isNullOrBlank() -> AsyncImage(
                         model = File(avatarPath),
@@ -656,11 +638,11 @@ fun ChatRow(
                         imageVector = Icons.Rounded.Group,
                         contentDescription = null,
                         tint = avatarFg,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                     formattedTitle.firstOrNull()?.isLetter() == true -> Text(
                         text = formattedTitle.take(1).uppercase(),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Medium,
                         color = avatarFg
                     )
@@ -668,12 +650,12 @@ fun ChatRow(
                         imageVector = Icons.Rounded.Person,
                         contentDescription = null,
                         tint = avatarFg,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
         }
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -682,13 +664,13 @@ fun ChatRow(
                 Text(
                     text = formattedTitle,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
+                    fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(12.dp))
                 Text(
                     text = formatRelativeChatTime(chat.lastMessageTimestampMs),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -696,28 +678,37 @@ fun ChatRow(
                     color = if (isUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(2.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                if (previewInfo.first != null) {
+                    Icon(
+                        imageVector = previewInfo.first!!,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = if (isUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(5.dp))
+                }
                 Text(
-                    text = chat.lastMessagePreview,
+                    text = previewInfo.second,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (isUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (chat.isMuted) {
                         Icon(
-                            imageVector = Icons.Rounded.NotificationsOff,
+                            imageVector = Icons.Outlined.NotificationsOff,
                             contentDescription = "Muted",
                             modifier = Modifier.size(15.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -725,7 +716,7 @@ fun ChatRow(
                     }
                     if (chat.isPinned) {
                         Icon(
-                            imageVector = Icons.Rounded.PushPin,
+                            imageVector = Icons.Outlined.PushPin,
                             contentDescription = "Pinned",
                             modifier = Modifier.size(15.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -738,7 +729,7 @@ fun ChatRow(
                             color = MaterialTheme.colorScheme.primary
                         ) {
                             Box(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -756,16 +747,37 @@ fun ChatRow(
     }
 }
 
+private val DocPreviewExtRegex = Regex("""\.(pdf|docx?|xlsx?|pptx?|zip|apk|txt|csv)$""", RegexOption.IGNORE_CASE)
+
+private fun parsePreviewIconAndText(raw: String): Pair<ImageVector?, String> {
+    val cleaned = stripWhatsAppMarkdown(raw)
+    val lower = cleaned.lowercase(Locale.US)
+    return when {
+        lower == "[photo]" || lower.startsWith("[photo]") -> Icons.Outlined.Image to "Photo"
+        lower == "[video]" || lower.startsWith("[video]") -> Icons.Outlined.Videocam to "Video"
+        lower == "[voice message]" || lower == "[audio]" -> Icons.Outlined.Mic to "Voice message"
+        lower == "[document]" -> Icons.Outlined.Description to "Document"
+        cleaned.startsWith("📊") -> Icons.Outlined.Poll to cleaned.removePrefix("📊").trim().ifBlank { "Poll" }
+        DocPreviewExtRegex.containsMatchIn(cleaned) -> Icons.Outlined.Description to cleaned
+        else -> null to cleaned
+    }
+}
+
 private fun formatRelativeChatTime(timestampMs: Long): String {
     if (timestampMs <= 0L) return ""
     val now = Calendar.getInstance()
     val then = Calendar.getInstance().apply { timeInMillis = timestampMs }
-    val diffDays = ((now.timeInMillis - then.timeInMillis) / (24L * 60L * 60L * 1000L)).toInt()
+    val sameYear = now.get(Calendar.YEAR) == then.get(Calendar.YEAR)
+    val dayDiff = if (sameYear) {
+        now.get(Calendar.DAY_OF_YEAR) - then.get(Calendar.DAY_OF_YEAR)
+    } else {
+        ((now.timeInMillis - then.timeInMillis) / (24L * 60L * 60L * 1000L)).toInt()
+    }
     return when {
-        now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
-            now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR) ->
+        sameYear && dayDiff == 0 ->
             SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestampMs)).lowercase(Locale.getDefault())
-        diffDays in 0..6 ->
+        dayDiff == 1 -> "Yesterday"
+        dayDiff in 2..6 ->
             SimpleDateFormat("EEE", Locale.getDefault()).format(Date(timestampMs))
         else ->
             SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(timestampMs))

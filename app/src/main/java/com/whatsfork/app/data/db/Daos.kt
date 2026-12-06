@@ -42,6 +42,9 @@ interface ChatDao {
     @Query("UPDATE chats SET unreadCount = 0 WHERE jid = :jid")
     suspend fun clearUnread(jid: String)
 
+    @Query("UPDATE chats SET unreadCount = :count WHERE jid = :jid")
+    suspend fun setUnreadCount(jid: String, count: Int)
+
     @Query("SELECT * FROM chats")
     suspend fun getAllChatsOnce(): List<ChatEntity>
 

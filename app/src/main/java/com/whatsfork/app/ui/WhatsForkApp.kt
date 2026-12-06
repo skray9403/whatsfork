@@ -49,15 +49,15 @@ import androidx.compose.ui.Modifier
 import com.whatsfork.app.WhatsForkApplication
 import com.whatsfork.app.bridge.WaEvent
 import com.whatsfork.app.bridge.WaGroupInfo
+import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.db.StatusEntity
 import java.io.File
 import com.whatsfork.app.data.preferences.DisappearingTimer
 import com.whatsfork.app.data.preferences.UserPreferences
 import com.whatsfork.app.ui.components.RootTab
-import com.whatsfork.app.ui.components.WhatsForkDockSpecs
 import com.whatsfork.app.ui.components.WhatsForkFloatingDock
-import com.whatsfork.app.ui.components.ZeroSumMorphingDock
+import com.whatsfork.app.ui.components.ChatPeekOverlay
 import com.whatsfork.app.ui.screens.AboutRisksScreen
 import com.whatsfork.app.ui.screens.AppLockGate
 import com.whatsfork.app.ui.screens.AppearanceSettingsScreen
@@ -274,11 +274,8 @@ fun WhatsForkApp(
     }
 
     val chatsListState = rememberLazyListState()
-    val isScrolled by remember {
-        derivedStateOf {
-            chatsListState.firstVisibleItemIndex > 0 || chatsListState.firstVisibleItemScrollOffset > 70
-        }
-    }
+    var peekingChat by remember { mutableStateOf<ChatEntity?>(null) }
+    val unreadChatsCount = remember(chats) { chats.count { it.unreadCount > 0 } }
 
     WhatsForkTheme(
         themeMode = prefs.themeMode,
@@ -400,7 +397,6 @@ fun WhatsForkApp(
                                         AnimatedPane {
                                             ChatsRoot(
                                                 chats = chats,
-                                                archivedCount = archivedCount,
                                                 historySyncState = historySync,
                                                 connectionState = connectionState,
                                                 listState = chatsListState,
@@ -421,14 +417,16 @@ fun WhatsForkApp(
                                                         openAction()
                                                     }
                                                 },
+                                                onPeekChat = { chat ->
+                                                    if (chat.jid in prefs.lockedChatJids) {
+                                                        onBiometricUnlockRequest { peekingChat = chat }
+                                                    } else {
+                                                        peekingChat = chat
+                                                    }
+                                                },
                                                 onSearchClick = { backStack.add(AppRoute.Search) },
-                                                onArchivedClick = { backStack.add(AppRoute.Archived) },
                                                 onDiagnosticsClick = {
                                                     backStack.add(AppRoute.SettingsSub(SettingsSubRoute.STORAGE))
-                                                },
-                                                onStartChatClick = { backStack.add(AppRoute.ContactPicker) },
-                                                onStatusClick = {
-                                                    scope.launch { homePagerState.animateScrollToPage(1) }
                                                 },
                                                 onSettingsClick = {
                                                     backStack.add(AppRoute.Settings)
@@ -447,8 +445,7 @@ fun WhatsForkApp(
                                                 },
                                                 prefs = prefs,
                                                 avatarPaths = avatarPaths,
-                                                onRequestAvatar = { jid -> app.syncRepository.ensureAvatarLoaded(jid, preview = true) },
-                                                onSyncContacts = { app.syncRepository.syncContactsAndEnrichChats() }
+                                                onRequestAvatar = { jid -> app.syncRepository.ensureAvatarLoaded(jid, preview = true) }
                                             )
                                         }
                                     },
@@ -1087,8 +1084,17 @@ fun WhatsForkApp(
                                 prefs = prefs,
                                 avatarPath = avatarPaths["me"],
                                 connectionState = connectionState,
+                                archivedCount = archivedCount,
                                 onRequestOwnAvatar = { app.syncRepository.ensureAvatarLoaded("me", preview = false) },
                                 onOpenSubRoute = { sub -> backStack.add(AppRoute.SettingsSub(sub)) },
+                                onOpenArchived = { backStack.add(AppRoute.Archived) },
+                                onMarkAllRead = {
+                                    scope.launch {
+                                        chats.filter { it.unreadCount > 0 }.forEach {
+                                            app.syncRepository.markChatRead(it.jid)
+                                        }
+                                    }
+                                },
                                 onSyncContacts = { app.syncRepository.syncContactsAndEnrichChats() },
                                 onBack = {
                                     activeTab = RootTab.CHATS
@@ -1244,20 +1250,53 @@ fun WhatsForkApp(
                                         else -> backStack.add(AppRoute.ContactPicker)
                                     }
                                 },
+                                unreadChatsCount = unreadChatsCount,
                                 modifier = Modifier.align(Alignment.BottomCenter)
                             )
                         }
+
+                        val activePeek = peekingChat
+                        val peekMessages by remember(activePeek?.jid) {
+                            if (activePeek != null) app.syncRepository.observeMessages(activePeek.jid)
+                            else kotlinx.coroutines.flow.flowOf(emptyList())
+                        }.collectAsState(initial = emptyList())
+                        val livePeekChat = activePeek?.let { pk -> chats.firstOrNull { it.jid == pk.jid } ?: pk }
+                        ChatPeekOverlay(
+                            chat = livePeekChat,
+                            messages = peekMessages,
+                            avatarPath = livePeekChat?.let { avatarPaths[it.jid] },
+                            isFavourite = livePeekChat?.jid?.let { it in prefs.favouriteChatJids } == true,
+                            onDismiss = { peekingChat = null },
+                            onOpenChat = { jid ->
+                                scope.launch { app.syncRepository.markChatRead(jid) }
+                                backStack.add(AppRoute.ChatDetail(jid))
+                            },
+                            onOpenChatInfo = { jid -> backStack.add(AppRoute.ChatInfo(jid)) },
+                            onTogglePin = { jid, pin ->
+                                scope.launch { app.syncRepository.setChatPinned(jid, pin) }
+                            },
+                            onToggleMarkRead = { jid, read ->
+                                scope.launch {
+                                    if (read) app.syncRepository.markChatRead(jid)
+                                    else app.syncRepository.markChatUnread(jid)
+                                }
+                            },
+                            onToggleMute = { jid, mute ->
+                                scope.launch { app.syncRepository.setChatMuted(jid, mute) }
+                            },
+                            onToggleFavourite = { jid, fav ->
+                                scope.launch { app.prefsRepository.setChatFavourite(jid, fav) }
+                            },
+                            onArchive = { jid ->
+                                scope.launch { app.syncRepository.setChatArchived(jid, true) }
+                            },
+                            onDelete = { jid ->
+                                scope.launch { app.syncRepository.deleteChats(setOf(jid)) }
+                            }
+                        )
                     }
                 }
             }
         }
     }
-}
-
-private fun dockSpecFor(route: AppRoute, activeTab: RootTab) = when (route) {
-    AppRoute.Chats -> WhatsForkDockSpecs.root(RootTab.CHATS)
-    AppRoute.Status -> WhatsForkDockSpecs.root(RootTab.STATUS)
-    AppRoute.Settings -> WhatsForkDockSpecs.root(RootTab.SETTINGS)
-    is AppRoute.SettingsSub -> WhatsForkDockSpecs.subPage(route.sub.title, hasRightAction = false)
-    else -> WhatsForkDockSpecs.root(activeTab)
 }

@@ -13,8 +13,7 @@ import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.db.OutboxStatus
 import com.whatsfork.app.ui.components.RootTab
-import com.whatsfork.app.ui.components.WhatsForkDockSpecs
-import com.whatsfork.app.ui.components.ZeroSumMorphingDock
+import com.whatsfork.app.ui.components.WhatsForkFloatingDock
 import com.whatsfork.app.ui.screens.ChatDetailScreen
 import com.whatsfork.app.ui.screens.DeviceLinkingScreen
 import com.whatsfork.app.ui.screens.RiskDisclosureScreen
@@ -107,10 +106,15 @@ class WhatsForkAccessibilityAndFlowTest {
                 ChatDetailScreen(
                     chat = sampleChat,
                     messages = messages,
-                    onSendMessage = {},
+                    onSendMessage = { _, _ -> },
+                    onEditMessage = { _, _ -> },
+                    onSendMedia = { _, _ -> },
+                    onSendVoiceNote = { _, _, _ -> },
                     onRetryFailed = {},
                     onDeleteMessage = {},
+                    onRevokeMessage = {},
                     onReactMessage = { _, _ -> },
+                    onTypingChange = {},
                     onRetryUndecryptable = {},
                     onOpenMedia = {},
                     onOpenChatInfo = {},
@@ -127,20 +131,14 @@ class WhatsForkAccessibilityAndFlowTest {
     }
 
     @Test
-    fun morphingDock_exposesTabSemanticsAnd48dpTargets() {
+    fun floatingDock_exposesTabSemanticsAnd48dpTargets() {
         composeRule.setContent {
             WhatsForkTheme {
-                ZeroSumMorphingDock(
-                    currentSpec = WhatsForkDockSpecs.root(RootTab.CHATS),
-                    previousSpec = WhatsForkDockSpecs.root(RootTab.CHATS),
-                    predictiveBackProgress = 0f,
+                WhatsForkFloatingDock(
                     activeTab = RootTab.CHATS,
-                    isScrolled = false,
-                    visible = true,
-                    onTabSelected = {},
-                    onFabClick = {},
-                    onBackClick = {},
-                    onRightActionClick = {}
+                    onSelectTab = {},
+                    onActionClick = {},
+                    unreadChatsCount = 3
                 )
             }
         }
@@ -148,7 +146,7 @@ class WhatsForkAccessibilityAndFlowTest {
         composeRule.onNodeWithContentDescription("Chats tab")
             .assertIsSelected()
             .assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithContentDescription("Status tab").assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithContentDescription("Settings tab").assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithContentDescription("Updates tab").assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithContentDescription("Start chat").assertHeightIsAtLeast(48.dp)
     }
 }

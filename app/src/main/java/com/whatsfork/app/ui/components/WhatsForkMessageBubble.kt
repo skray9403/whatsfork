@@ -28,7 +28,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PhoneMissed
+import androidx.compose.material.icons.automirrored.rounded.PhoneMissed
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.font.FontWeight
@@ -106,7 +108,7 @@ fun WhatsForkMessageBubble(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PhoneMissed,
+                        imageVector = Icons.AutoMirrored.Rounded.PhoneMissed,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -389,8 +391,11 @@ fun WhatsForkMessageBubble(
                     } else {
                         MaterialTheme.colorScheme.primary
                     }
+                    val formattedBody = remember(message.body, linkColor) {
+                        buildWhatsAppFormattedText(message.body, linkColor)
+                    }
                     Text(
-                        text = buildLinkedMessageText(message.body, linkColor),
+                        text = formattedBody,
                         style = MaterialTheme.typography.bodyLarge.copy(color = contentColor)
                     )
                 }
@@ -470,46 +475,82 @@ fun WhatsForkMessageBubble(
     }
 }
 
-private fun formatDuration(secs: Int): String {
-    val m = secs / 60
-    val s = secs % 60
-    return "%d:%02d".format(m, s)
+private val RichTokenRegex = Regex(
+    """(?<url>(?:https?://|www\.)[^\s<>"'\)\]]+)|(?<email>[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})|(?<mono>`[^`\n]+`)|(?<bold>\*[^*\n]+\*)|(?<italic>_[^_\n]+_)|(?<strike>~[^~\n]+~)""",
+    RegexOption.IGNORE_CASE
+)
+
+private val StripMarkdownRegex = Regex(
+    """(?<=^|[\s(\[\{"'])([*_~`])([^\s*_~`][^\n]*?[^\s*_~`]|[^\s*_~`])\1(?=$|[\s)\]\}"'.,:;!?])"""
+)
+
+fun stripWhatsAppMarkdown(raw: String): String {
+    if (raw.isEmpty()) return raw
+    return StripMarkdownRegex.replace(raw) { it.groupValues[2] }
+        .replace(Regex("[\r\n]+"), " ")
+        .trim()
 }
 
-private val UrlRegex = Regex("""((?:https?://|www\.)[^\s<>"'\)\]]+)""", RegexOption.IGNORE_CASE)
-
-private fun buildLinkedMessageText(raw: String, linkColor: Color): AnnotatedString {
-    val matches = UrlRegex.findAll(raw).toList()
+fun buildWhatsAppFormattedText(raw: String, linkColor: Color): AnnotatedString {
+    if (raw.isEmpty()) return AnnotatedString("")
+    val matches = RichTokenRegex.findAll(raw).toList()
     if (matches.isEmpty()) return AnnotatedString(raw)
+
+    val linkStyle = TextLinkStyles(
+        style = SpanStyle(
+            color = linkColor,
+            textDecoration = TextDecoration.Underline,
+            fontWeight = FontWeight.Medium
+        )
+    )
+
     return buildAnnotatedString {
         var cursor = 0
         for (m in matches) {
             val start = m.range.first
             val end = m.range.last + 1
+            if (start < cursor) continue
             if (start > cursor) append(raw.substring(cursor, start))
-            val display = raw.substring(start, end).trimEnd('.', ',', ';', '!', '?')
-            val trailingLen = (end - start) - display.length
-            val href = if (display.startsWith("http://", ignoreCase = true) || display.startsWith("https://", ignoreCase = true)) {
-                display
-            } else {
-                "https://$display"
-            }
-            pushLink(
-                LinkAnnotation.Url(
-                    url = href,
-                    styles = TextLinkStyles(
-                        style = SpanStyle(
-                            color = linkColor,
-                            textDecoration = TextDecoration.Underline,
-                            fontWeight = FontWeight.Medium
-                        )
-                    )
-                )
-            )
-            append(display)
-            pop()
-            if (trailingLen > 0) {
-                append(raw.substring(end - trailingLen, end))
+
+            val token = m.value
+            when {
+                m.groups["url"] != null -> {
+                    val display = token.trimEnd('.', ',', ';', '!', '?')
+                    val trailingLen = token.length - display.length
+                    val href = if (display.startsWith("http://", ignoreCase = true) ||
+                        display.startsWith("https://", ignoreCase = true)
+                    ) display else "https://$display"
+                    pushLink(LinkAnnotation.Url(url = href, styles = linkStyle))
+                    append(display)
+                    pop()
+                    if (trailingLen > 0) append(token.substring(display.length))
+                }
+                m.groups["email"] != null -> {
+                    pushLink(LinkAnnotation.Url(url = "mailto:$token", styles = linkStyle))
+                    append(token)
+                    pop()
+                }
+                m.groups["bold"] != null -> {
+                    pushStyle(SpanStyle(fontWeight = FontWeight.SemiBold))
+                    append(token.substring(1, token.length - 1))
+                    pop()
+                }
+                m.groups["italic"] != null -> {
+                    pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+                    append(token.substring(1, token.length - 1))
+                    pop()
+                }
+                m.groups["strike"] != null -> {
+                    pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
+                    append(token.substring(1, token.length - 1))
+                    pop()
+                }
+                m.groups["mono"] != null -> {
+                    pushStyle(SpanStyle(fontFamily = FontFamily.Monospace))
+                    append(token.substring(1, token.length - 1))
+                    pop()
+                }
+                else -> append(token)
             }
             cursor = end
         }

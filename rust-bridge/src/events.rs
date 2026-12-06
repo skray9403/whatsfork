@@ -27,8 +27,8 @@ pub struct ExtractedMessage {
 }
 
 /// Unwraps WhatsApp FutureProofMessage containers (ephemeral, view-once,
-/// document-with-caption, edited) so both metadata extraction and media
-/// decryption see the inner message payload.
+/// document-with-caption, edited, group-mentioned, bot-invoke) so both
+/// metadata extraction and media decryption see the inner message payload.
 pub fn unwrap_message<'a>(mut msg: &'a wa::Message) -> &'a wa::Message {
     for _ in 0..6 {
         let next = msg
@@ -47,13 +47,33 @@ pub fn unwrap_message<'a>(mut msg: &'a wa::Message) -> &'a wa::Message {
                     .as_option()
                     .and_then(|f| f.message.as_option())
             })
-            .or_else(|| msg.edited_message.as_option().and_then(|f| f.message.as_option()));
+            .or_else(|| msg.edited_message.as_option().and_then(|f| f.message.as_option()))
+            .or_else(|| {
+                msg.group_mentioned_message
+                    .as_option()
+                    .and_then(|f| f.message.as_option())
+            })
+            .or_else(|| {
+                msg.bot_invoke_message
+                    .as_option()
+                    .and_then(|f| f.message.as_option())
+            });
         match next {
             Some(inner) => msg = inner,
             None => break,
         }
     }
     msg
+}
+
+fn join_non_empty<'a>(parts: impl IntoIterator<Item = Option<&'a str>>) -> String {
+    parts
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn extract_message(msg: &wa::Message) -> ExtractedMessage {
@@ -171,9 +191,7 @@ pub fn extract_message(msg: &wa::Message) -> ExtractedMessage {
         out.text = if opts.is_empty() {
             format!("📊 {question}")
         } else {
-            format!("📊 {question}
-{}", opts.join("
-"))
+            format!("📊 {question}\n{}", opts.join("\n"))
         };
         return out;
     }
@@ -218,6 +236,75 @@ pub fn extract_message(msg: &wa::Message) -> ExtractedMessage {
             .unwrap_or("Live location");
         out.text = format!("📍 {label}");
         return out;
+    }
+
+    // Business / Official WhatsApp rich message formats (Template, Interactive, Buttons, List)
+    if let Some(tmpl) = msg.template_message.as_option() {
+        let hydrated = tmpl.hydrated_template.as_option().or_else(|| {
+            match tmpl.format.as_ref() {
+                Some(wa::message::template_message::Format::HydratedFourRowTemplate(h)) => {
+                    Some(h.as_ref())
+                }
+                _ => None,
+            }
+        });
+        if let Some(h) = hydrated {
+            let title_text = match h.title.as_ref() {
+                Some(wa::message::template_message::hydrated_four_row_template::Title::HydratedTitleText(t)) => {
+                    Some(t.as_str())
+                }
+                _ => None,
+            };
+            out.text = join_non_empty([
+                title_text,
+                h.hydrated_content_text.as_deref(),
+                h.hydrated_footer_text.as_deref(),
+            ]);
+        }
+        if let Some(ctx) = tmpl.context_info.as_option() {
+            out.reply_to_msg_id = ctx.stanza_id.clone();
+        }
+        if !out.text.is_empty() {
+            return out;
+        }
+    }
+
+    if let Some(inter) = msg.interactive_message.as_option() {
+        let header_title = inter.header.as_option().and_then(|h| h.title.as_deref());
+        let header_sub = inter.header.as_option().and_then(|h| h.subtitle.as_deref());
+        let body_text = inter.body.as_option().and_then(|b| b.text.as_deref());
+        let footer_text = inter.footer.as_option().and_then(|f| f.text.as_deref());
+        out.text = join_non_empty([header_title, header_sub, body_text, footer_text]);
+        if let Some(ctx) = inter.context_info.as_option() {
+            out.reply_to_msg_id = ctx.stanza_id.clone();
+        }
+        if !out.text.is_empty() {
+            return out;
+        }
+    }
+
+    if let Some(btn) = msg.buttons_message.as_option() {
+        out.text = join_non_empty([btn.content_text.as_deref(), btn.footer_text.as_deref()]);
+        if let Some(ctx) = btn.context_info.as_option() {
+            out.reply_to_msg_id = ctx.stanza_id.clone();
+        }
+        if !out.text.is_empty() {
+            return out;
+        }
+    }
+
+    if let Some(lst) = msg.list_message.as_option() {
+        out.text = join_non_empty([
+            lst.title.as_deref(),
+            lst.description.as_deref(),
+            lst.footer_text.as_deref(),
+        ]);
+        if let Some(ctx) = lst.context_info.as_option() {
+            out.reply_to_msg_id = ctx.stanza_id.clone();
+        }
+        if !out.text.is_empty() {
+            return out;
+        }
     }
 
     out

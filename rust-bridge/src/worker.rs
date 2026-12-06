@@ -2437,6 +2437,32 @@ mod tests {
     }
 
     #[test]
+    fn extract_business_messages_unpacks_template_interactive_buttons_and_list() {
+        let mut hydrated = wa::message::template_message::HydratedFourRowTemplate::default();
+        hydrated.hydrated_content_text = Some("Private Limited Company | Compliance Schedule".into());
+        hydrated.hydrated_footer_text = Some("Reply STOP to opt out".into());
+        let mut tmpl = wa::message::TemplateMessage::default();
+        tmpl.hydrated_template = hydrated.into();
+        let mut tmpl_msg = wa::Message::default();
+        tmpl_msg.template_message = tmpl.into();
+        let ext_tmpl = extract_message(&tmpl_msg);
+        assert!(ext_tmpl.text.contains("Compliance Schedule"));
+        assert!(ext_tmpl.text.contains("Reply STOP"));
+
+        let mut header = wa::message::interactive_message::Header::default();
+        header.title = Some("New: Plan your next event".into());
+        let mut body = wa::message::interactive_message::Body::default();
+        body.text = Some("All on WhatsApp".into());
+        let mut inter = wa::message::InteractiveMessage::default();
+        inter.header = header.into();
+        inter.body = body.into();
+        let mut inter_msg = wa::Message::default();
+        inter_msg.interactive_message = inter.into();
+        let ext_inter = extract_message(&inter_msg);
+        assert_eq!(ext_inter.text, "New: Plan your next event\nAll on WhatsApp");
+    }
+
+    #[test]
     fn extract_message_handles_contact_cards() {
         let mut contact = wa::message::ContactMessage::default();
         contact.display_name = Some("Ashok Sir Honda Devli".to_string());

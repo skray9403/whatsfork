@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -28,30 +30,32 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -78,8 +83,12 @@ import com.whatsfork.app.data.repository.ChannelInfo
 import com.whatsfork.app.data.repository.ChannelMessageInfo
 import com.whatsfork.app.ui.components.FloatingPillHeader
 import com.whatsfork.app.ui.components.bouncyPress
+import com.whatsfork.app.ui.components.buildWhatsAppFormattedText
+import com.whatsfork.app.ui.components.segmentedCardShape
+import com.whatsfork.app.ui.components.stripWhatsAppMarkdown
 import com.whatsfork.app.ui.theme.LocalWhatsForkSemantics
 import com.whatsfork.app.ui.theme.WhatsForkRadii
+import com.whatsfork.app.ui.theme.googleMessagesAvatarColors
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -101,16 +110,17 @@ fun StatusRoot(
     modifier: Modifier = Modifier
 ) {
     val semantics = LocalWhatsForkSemantics.current
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     var showJoinChannelDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         FloatingPillHeader(
             title = "Updates",
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
             trailingContent = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { showJoinChannelDialog = true }) {
@@ -144,7 +154,7 @@ fun StatusRoot(
         )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 124.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item(key = "status_section_header") {
@@ -162,7 +172,7 @@ fun StatusRoot(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
                     ) {
                         Column(
                             modifier = Modifier
@@ -214,38 +224,33 @@ fun StatusRoot(
                     }
                 }
             } else {
-                item(key = "status_grouped_list") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column {
-                            statuses.forEachIndexed { idx, status ->
-                                if (idx > 0) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                    )
-                                }
-                                val avatarKey = if (status.isMine) "me" else status.authorJid
-                                val avatarPath = avatarPaths[avatarKey]
-                                LaunchedEffect(avatarKey) {
-                                    onRequestAvatar(avatarKey)
-                                }
-                                val ringStroke = if (status.isViewed) 1.5.dp else 2.5.dp
-                                val ringColor = if (status.isViewed) semantics.statusRingViewed else semantics.statusRingUnviewed
+                item(key = "status_segmented_list") {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        statuses.forEachIndexed { idx, status ->
+                            val avatarKey = if (status.isMine) "me" else status.authorJid
+                            val avatarPath = avatarPaths[avatarKey]
+                            LaunchedEffect(avatarKey) {
+                                onRequestAvatar(avatarKey)
+                            }
+                            val ringStroke = if (status.isViewed) 1.5.dp else 2.5.dp
+                            val ringColor = if (status.isViewed) semantics.statusRingViewed else semantics.statusRingUnviewed
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bouncyPress(0.985f),
+                                shape = segmentedCardShape(idx, statuses.size),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                onClick = { onOpenStatus(status) }
+                            ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 68.dp)
-                                        .bouncyPress(0.98f)
-                                        .clickable { onOpenStatus(status) }
+                                        .heightIn(min = 66.dp)
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(
-                                        modifier = Modifier.size(48.dp),
+                                        modifier = Modifier.size(44.dp),
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                         border = BorderStroke(ringStroke, ringColor)
@@ -296,18 +301,13 @@ fun StatusRoot(
                                             }
                                         }
                                         Text(
-                                            text = status.previewText,
+                                            text = stripWhatsAppMarkdown(status.previewText),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                         }
@@ -315,14 +315,14 @@ fun StatusRoot(
                 }
             }
 
-            // CHANNELS SECTION (single grouped container instead of repeated cards)
+            // CHANNELS SECTION (true M3E segmented card stack with per-channel avatar palette)
             item(key = "channels_section_header") {
                 Text(
                     text = "CHANNELS",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 2.dp)
+                    modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 2.dp)
                 )
             }
 
@@ -331,7 +331,7 @@ fun StatusRoot(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
                     ) {
                         Row(
                             modifier = Modifier
@@ -370,40 +370,49 @@ fun StatusRoot(
                     }
                 }
             } else {
-                item(key = "channels_grouped_list") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column {
-                            channels.forEachIndexed { idx, channel ->
-                                if (idx > 0) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                    )
-                                }
+                item(key = "channels_segmented_list") {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        channels.forEachIndexed { idx, channel ->
+                            val (chBg, chFg) = googleMessagesAvatarColors(channel.jid, isDark)
+                            val subLine = remember(channel.subscriberCount, channel.description) {
+                                buildString {
+                                    channel.subscriberCount?.takeIf { it > 0L }?.let {
+                                        append(formatCompactCount(it))
+                                        append(" followers")
+                                    }
+                                    val cleanDesc = stripWhatsAppMarkdown(channel.description)
+                                    if (cleanDesc.isNotBlank()) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append(cleanDesc)
+                                    }
+                                }.ifBlank { "WhatsApp Channel" }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bouncyPress(0.985f),
+                                shape = segmentedCardShape(idx, channels.size),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                onClick = { onOpenChannel(channel) }
+                            ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 68.dp)
-                                        .bouncyPress(0.98f)
-                                        .clickable { onOpenChannel(channel) }
+                                        .heightIn(min = 66.dp)
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(
-                                        modifier = Modifier.size(46.dp),
+                                        modifier = Modifier.size(42.dp),
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.tertiaryContainer
+                                        color = chBg
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
                                                 text = channel.name.take(1).uppercase(),
                                                 style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                                fontWeight = FontWeight.Bold
+                                                color = chFg,
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                         }
                                     }
@@ -423,23 +432,14 @@ fun StatusRoot(
                                             )
                                             if (channel.muted) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.NotificationsOff,
+                                                    imageVector = Icons.Outlined.NotificationsOff,
                                                     contentDescription = "Muted",
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(15.dp)
                                                 )
                                             }
                                         }
-                                        val subLine = buildString {
-                                            channel.subscriberCount?.let {
-                                                append(formatCompactCount(it))
-                                                append(" followers")
-                                            }
-                                            if (channel.description.isNotBlank()) {
-                                                if (isNotEmpty()) append(" · ")
-                                                append(channel.description)
-                                            }
-                                        }.ifBlank { "WhatsApp Channel" }
+                                        Spacer(Modifier.height(1.dp))
                                         Text(
                                             text = subLine,
                                             style = MaterialTheme.typography.bodySmall,
@@ -448,11 +448,6 @@ fun StatusRoot(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                         }
@@ -924,63 +919,123 @@ fun ChannelDetailScreen(
     modifier: Modifier = Modifier
 ) {
     var confirmUnfollow by remember { mutableStateOf(false) }
+    var showOverflow by remember { mutableStateOf(false) }
+    var showChannelInfo by remember { mutableStateOf(false) }
+    var descriptionExpanded by remember { mutableStateOf(false) }
+
+    val subtitle = remember(channel.subscriberCount, channel.muted) {
+        val followers = channel.subscriberCount?.takeIf { it > 0L }?.let { "${formatCompactCount(it)} followers" }
+        when {
+            followers != null && channel.muted -> "$followers · Muted"
+            followers != null -> followers
+            channel.muted -> "Muted channel"
+            else -> "Channel"
+        }
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         FloatingPillHeader(
             title = channel.name,
-            subtitle = channel.subscriberCount?.let { "${formatCompactCount(it)} followers" } ?: "WhatsApp Channel",
+            subtitle = subtitle,
+            avatarKey = channel.jid,
+            onTitleClick = { showChannelInfo = true },
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
             onLeadingClick = onBack,
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
             trailingContent = {
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh channel")
+                IconButton(onClick = { onToggleMute(!channel.muted) }) {
+                    Icon(
+                        imageVector = if (channel.muted) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsOff,
+                        contentDescription = if (channel.muted) "Unmute channel" else "Mute channel",
+                        tint = if (channel.muted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Box {
+                    IconButton(onClick = { showOverflow = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Channel options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflow,
+                        onDismissRequest = { showOverflow = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Channel info") },
+                            leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                            onClick = {
+                                showOverflow = false
+                                showChannelInfo = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Refresh posts") },
+                            leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
+                            onClick = {
+                                showOverflow = false
+                                onRefresh()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Unfollow", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            onClick = {
+                                showOverflow = false
+                                confirmUnfollow = true
+                            }
+                        )
+                    }
                 }
             }
         )
+
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Uncontained channel description + Mute / Unfollow actions directly on surface
-            item(key = "channel_header_info") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (channel.description.isNotBlank()) {
-                        Text(
-                            text = channel.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            if (channel.description.isNotBlank()) {
+                item(key = "channel_desc_card") {
+                    val isLong = channel.description.length > 110
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        onClick = { if (isLong) descriptionExpanded = !descriptionExpanded }
                     ) {
-                        FilledTonalButton(
-                            onClick = { onToggleMute(!channel.muted) },
-                            shape = CircleShape,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = if (channel.muted) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Text(
+                                text = channel.description.trim(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = if (descriptionExpanded) Int.MAX_VALUE else 2,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (channel.muted) "Unmute" else "Mute")
-                        }
-                        OutlinedButton(
-                            onClick = { confirmUnfollow = true },
-                            shape = CircleShape,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Unfollow", color = MaterialTheme.colorScheme.error)
+                            if (isLong) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = if (descriptionExpanded) "Show less" else "Read more",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }
@@ -1001,8 +1056,8 @@ fun ChannelDetailScreen(
                 item(key = "empty_channel_msgs") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
                     ) {
                         Text(
                             text = "No recent posts available in this channel.",
@@ -1013,20 +1068,26 @@ fun ChannelDetailScreen(
                     }
                 }
             } else {
-                items(messages, key = { "cmsg_${it.serverId}" }) { msg ->
+                items(messages, key = { "cmsg_${it.serverId}" }, contentType = { "channel_post" }) { msg ->
+                    val linkColor = MaterialTheme.colorScheme.primary
+                    val formattedPost = remember(msg.text, linkColor) {
+                        val normalized = msg.text.replace(ExcessiveBlankLinesRegex, "\n\n").trim()
+                        buildWhatsAppFormattedText(normalized, linkColor)
+                    }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = msg.text,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface
+                                text = formattedPost,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             )
                             if (msg.reactions.isNotEmpty()) {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1053,7 +1114,7 @@ fun ChannelDetailScreen(
                                 listOf("👍", "❤️", "😂", "😮", "🔥").forEach { emoji ->
                                     Surface(
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                                         onClick = { onReactPost(msg.serverId, emoji) }
                                     ) {
                                         Text(
@@ -1100,6 +1161,32 @@ fun ChannelDetailScreen(
         }
     }
 
+    if (showChannelInfo) {
+        AlertDialog(
+            onDismissRequest = { showChannelInfo = false },
+            title = { Text(channel.name) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    channel.subscriberCount?.takeIf { it > 0L }?.let {
+                        Text(
+                            text = "${formatCompactCount(it)} followers",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Text(
+                        text = channel.description.ifBlank { "No channel description." },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showChannelInfo = false }) { Text("Close") }
+            }
+        )
+    }
+
     if (confirmUnfollow) {
         AlertDialog(
             onDismissRequest = { confirmUnfollow = false },
@@ -1119,6 +1206,8 @@ fun ChannelDetailScreen(
         )
     }
 }
+
+private val ExcessiveBlankLinesRegex = Regex("""\n{3,}""")
 
 private fun formatCompactCount(n: Long): String = when {
     n >= 1_000_000L -> String.format(Locale.US, "%.1fM", n / 1_000_000.0)

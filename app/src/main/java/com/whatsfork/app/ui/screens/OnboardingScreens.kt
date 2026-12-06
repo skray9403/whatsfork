@@ -52,9 +52,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -225,7 +226,6 @@ fun DeviceLinkingScreen(
     var phoneInput by remember { mutableStateOf("") }
     var showClearDialog by remember { mutableStateOf(false) }
 
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
     val notifLauncher = rememberLauncherForActivityResult(
@@ -384,7 +384,7 @@ fun DeviceLinkingScreen(
                                     )
                                     FilledTonalButton(
                                         onClick = {
-                                            clipboard.setText(AnnotatedString(pairingCode))
+                                            (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(ClipData.newPlainText("pairing_code", pairingCode))
                                             Toast.makeText(context, "Pairing code copied", Toast.LENGTH_SHORT).show()
                                         },
                                         modifier = Modifier.heightIn(min = 48.dp)

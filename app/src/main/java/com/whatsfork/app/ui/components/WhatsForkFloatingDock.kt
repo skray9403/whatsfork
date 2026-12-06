@@ -8,6 +8,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,20 +44,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+enum class RootTab(val label: String) {
+    CHATS("Chats"),
+    STATUS("Updates"),
+    SETTINGS("Settings")
+}
+
 /**
- * Yumeiro-style compact, theme-aware 2-tab floating capsule dock (`Chats` | `Status`)
- * paired with a detached 60dp circular action FAB on the right.
- * Settings lives in the top-right profile avatar to keep the bottom dock clean and focused.
+ * Compact, tonally elevated Material 3 Expressive 2-tab floating capsule dock
+ * (`Chats` | `Updates`) paired with a detached 58dp circular action FAB on the right
+ * and a soft bottom gradient scrim so scrolled list content never clashes behind it.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -63,14 +72,11 @@ fun WhatsForkFloatingDock(
     activeTab: RootTab,
     onSelectTab: (RootTab) -> Unit,
     onActionClick: () -> Unit,
+    unreadChatsCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val dockBg = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLowest
-    }
+    val dockBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val scrimColor = MaterialTheme.colorScheme.surfaceContainerLowest
     val fabIcon = when (activeTab) {
         RootTab.STATUS -> Icons.Rounded.Edit
         else -> Icons.Outlined.ChatBubbleOutline
@@ -85,8 +91,17 @@ fun WhatsForkFloatingDock(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Transparent,
+                        0.45f to scrimColor.copy(alpha = 0.72f),
+                        1.0f to scrimColor.copy(alpha = 0.96f)
+                    )
+                )
+            )
             .navigationBarsPadding()
-            .padding(bottom = 16.dp, start = 16.dp, end = 16.dp, top = 8.dp),
+            .padding(bottom = 14.dp, start = 16.dp, end = 16.dp, top = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -96,13 +111,14 @@ fun WhatsForkFloatingDock(
             Surface(
                 modifier = Modifier
                     .wrapContentWidth()
-                    .height(60.dp),
+                    .height(58.dp),
                 shape = RoundedCornerShape(999.dp),
                 color = dockBg,
-                shadowElevation = if (isDark) 10.dp else 6.dp
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                shadowElevation = 2.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -111,6 +127,7 @@ fun WhatsForkFloatingDock(
                         selectedIcon = Icons.Rounded.ChatBubble,
                         unselectedIcon = Icons.Outlined.ChatBubbleOutline,
                         selected = activeTab == RootTab.CHATS,
+                        badgeCount = unreadChatsCount,
                         onClick = { onSelectTab(RootTab.CHATS) }
                     )
                     DockTabItem(
@@ -118,22 +135,23 @@ fun WhatsForkFloatingDock(
                         selectedIcon = Icons.Rounded.DonutLarge,
                         unselectedIcon = Icons.Outlined.DonutLarge,
                         selected = activeTab == RootTab.STATUS,
+                        badgeCount = 0,
                         onClick = { onSelectTab(RootTab.STATUS) }
                     )
                 }
             }
 
-            // Detached 60dp circular action FAB
+            // Detached 58dp circular action FAB
             val fabInteraction = remember { MutableInteractionSource() }
             val fabPressed by fabInteraction.collectIsPressedAsState()
             val fabScale by animateFloatAsState(
-                targetValue = if (fabPressed) 0.88f else 1f,
+                targetValue = if (fabPressed) 0.90f else 1f,
                 animationSpec = spatialSpec,
                 label = "dock_fab_scale"
             )
             Surface(
                 modifier = Modifier
-                    .size(60.dp)
+                    .size(58.dp)
                     .graphicsLayer {
                         scaleX = fabScale
                         scaleY = fabScale
@@ -141,7 +159,7 @@ fun WhatsForkFloatingDock(
                     .semantics { contentDescription = fabContentDesc },
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
-                shadowElevation = if (isDark) 10.dp else 6.dp,
+                shadowElevation = 2.dp,
                 onClick = onActionClick,
                 interactionSource = fabInteraction
             ) {
@@ -165,13 +183,14 @@ private fun DockTabItem(
     selectedIcon: ImageVector,
     unselectedIcon: ImageVector,
     selected: Boolean,
+    badgeCount: Int,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.88f else 1f,
+        targetValue = if (pressed) 0.90f else 1f,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "dock_item_scale_$label"
     )
@@ -190,7 +209,7 @@ private fun DockTabItem(
         label = "dock_content_color_$label"
     )
     val hPad by animateDpAsState(
-        targetValue = if (selected) 18.dp else 14.dp,
+        targetValue = if (selected) 16.dp else 14.dp,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
         label = "dock_hpad_$label"
     )
@@ -204,6 +223,10 @@ private fun DockTabItem(
             }
             .clip(RoundedCornerShape(999.dp))
             .background(pillColor)
+            .semantics {
+                contentDescription = "$label tab"
+                this.selected = selected
+            }
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -215,9 +238,9 @@ private fun DockTabItem(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = if (selected) selectedIcon else unselectedIcon,
-                contentDescription = label,
+                contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
             AnimatedVisibility(
                 visible = selected,
@@ -232,9 +255,30 @@ private fun DockTabItem(
                         text = label,
                         color = contentColor,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
+                }
+            }
+            if (badgeCount > 0) {
+                Spacer(Modifier.width(6.dp))
+                Surface(
+                    modifier = Modifier.heightIn(min = 18.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

@@ -570,6 +570,16 @@ class SyncRepository(
         }
     }
 
+    suspend fun markChatUnread(chatJid: String) {
+        db.chatDao().setUnreadCount(chatJid, 1)
+        withContext(Dispatchers.IO) {
+            bridge.sendCommand(
+                type = "MARK_CHAT_READ_STATE",
+                params = mapOf("chatJid" to chatJid, "read" to false)
+            )
+        }
+    }
+
     suspend fun markChatRead(chatJid: String) {
         db.chatDao().clearUnread(chatJid)
         withContext(Dispatchers.IO) {
