@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -246,7 +247,7 @@ fun WhatsForkMessageBubble(
                             isVoice -> "AUD"
                             else -> "FILE"
                         }
-                        val sizeStr = message.fileLengthBytes?.takeIf { it > 0L }?.let { formatFileSize(it) }
+                        val sizeStr = message.fileLength?.takeIf { it > 0L }?.let { formatFileSize(it) }
                         val actionStatus = when {
                             message.mediaDecryptProgress != null -> "Decrypting…"
                             message.mediaPath == null -> "Tap to download"

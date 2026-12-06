@@ -23,6 +23,7 @@ import com.whatsfork.app.bridge.WaEvent
 import com.whatsfork.app.bridge.WaGroupInfo
 import com.whatsfork.app.bridge.WaGroupParticipant
 import com.whatsfork.app.data.db.ChatEntity
+import com.whatsfork.app.data.db.LidMappingEntity
 import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.db.MessageRemovalEntity
 import com.whatsfork.app.data.db.OutboxStatus
@@ -1395,7 +1396,7 @@ class SyncRepository(
 
             if (phone.isNotBlank() && jid.endsWith("@lid")) {
                 val pnJid = if (phone.contains("@")) phone else "$phone@s.whatsapp.net"
-                db.lidMappingDao().upsert(LidMappingEntity(lidJid = jid, phoneJid = pnJid))
+                db.lidMappingDao().upsert(LidMappingEntity(lidJid = jid, phoneJid = pnJid, updatedAtMs = System.currentTimeMillis()))
             }
 
             val contactMatch = if (phone.isNotBlank()) {
