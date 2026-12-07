@@ -1,5 +1,7 @@
 package com.whatsfork.app.ui
 
+import androidx.compose.foundation.background
+
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -345,6 +347,18 @@ fun WhatsForkApp(
                         val isRootTarget = currentRoute is AppRoute.Chats ||
                             currentRoute is AppRoute.Status ||
                             currentRoute is AppRoute.Settings
+                        // Dimmed opaque backdrop during Predictive Back so the shrinking card never looks semi-transparent
+                        if (predictiveBackProgress > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        MaterialTheme.colorScheme.scrim.copy(
+                                            alpha = 0.28f * (1f - predictiveBackProgress.coerceIn(0f, 1f))
+                                        )
+                                    )
+                            )
+                        }
                         AnimatedContent(
                             targetState = currentRoute,
                             modifier = Modifier
@@ -352,15 +366,17 @@ fun WhatsForkApp(
                                 .graphicsLayer {
                                     if (predictiveBackProgress > 0f) {
                                         val p = predictiveBackProgress.coerceIn(0f, 1f)
-                                        val sVal = 1f - 0.08f * p
+                                        val sVal = 1f - 0.10f * p
                                         scaleX = sVal
                                         scaleY = sVal
                                         val dir = if (predictiveBackEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-                                        translationX = dir * 24.dp.toPx() * p
+                                        translationX = dir * 28.dp.toPx() * p
                                         shape = RoundedCornerShape(28.dp * p)
+                                        shadowElevation = 14.dp.toPx() * p
                                         clip = true
                                     }
-                                },
+                                }
+                                .background(MaterialTheme.colorScheme.surfaceContainer),
                             transitionSpec = {
                                 val enteringRoot = targetState is AppRoute.Chats ||
                                     targetState is AppRoute.Status ||
@@ -369,20 +385,16 @@ fun WhatsForkApp(
                                     initialState is AppRoute.Status ||
                                     initialState is AppRoute.Settings
                                 if (enteringRoot && leavingRoot) {
-                                    fadeIn(GoogleMessagesMotion.fadeEnterSpec(180)) togetherWith
-                                        fadeOut(GoogleMessagesMotion.fadeExitSpec(120))
+                                    fadeIn(GoogleMessagesMotion.fadeEnterSpec(160)) togetherWith
+                                        fadeOut(GoogleMessagesMotion.fadeExitSpec(110))
                                 } else if (!enteringRoot) {
-                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(340)) { (it * 0.18f).toInt() } +
-                                        scaleIn(GoogleMessagesMotion.enterSpec(340), initialScale = 0.96f) +
-                                        fadeIn(GoogleMessagesMotion.fadeEnterSpec(220))) togetherWith
-                                        (slideOutHorizontally(GoogleMessagesMotion.enterSpec(340)) { -(it * 0.08f).toInt() } +
-                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(150)))
+                                    // Opaque Material Shared Axis X push (zero text/avatar bleed-through)
+                                    slideInHorizontally(GoogleMessagesMotion.enterSpec(340)) { it } togetherWith
+                                        slideOutHorizontally(GoogleMessagesMotion.enterSpec(340)) { -(it * 0.22f).toInt() }
                                 } else {
-                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(320)) { -(it * 0.08f).toInt() } +
-                                        scaleIn(GoogleMessagesMotion.enterSpec(320), initialScale = 0.97f) +
-                                        fadeIn(GoogleMessagesMotion.fadeEnterSpec(200))) togetherWith
-                                        (slideOutHorizontally(GoogleMessagesMotion.exitSpec(220)) { (it * 0.18f).toInt() } +
-                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(140)))
+                                    // Opaque Material Shared Axis X pop
+                                    slideInHorizontally(GoogleMessagesMotion.enterSpec(300)) { -(it * 0.22f).toInt() } togetherWith
+                                        slideOutHorizontally(GoogleMessagesMotion.exitSpec(240)) { it }
                                 }
                             },
                             label = "whatsforkRouteTransition"

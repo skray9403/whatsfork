@@ -1,5 +1,16 @@
 package com.whatsfork.app.ui.screens
 
+import androidx.compose.material.icons.rounded.Add
+
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.blur
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.outlined.SentimentSatisfied
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
@@ -218,6 +229,7 @@ fun ChatDetailScreen(
     var selectedContextMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var failedSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showAttachSheet by remember { mutableStateOf(false) }
+    var activeInlineTray by remember { mutableIntStateOf(0) } // 0=none, 1=attach, 2=emoji
     var showInAppMediaPicker by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
     val composerFocusRequester = remember { FocusRequester() }
@@ -315,6 +327,13 @@ fun ChatDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surfaceContainer)
+                .then(
+                    if (selectedContextMsg != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        Modifier.blur(12.dp)
+                    } else {
+                        Modifier
+                    }
+                )
                 .imePadding()
         ) {
             val headerSubtitle = when {
@@ -467,7 +486,8 @@ fun ChatDetailScreen(
                             newestFirst.indexOfFirst { it.fromMe && !it.isUnsupportedCall }
                         }
                         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        val composerExtraBottom = if (replyingToMsg != null || editingMsg != null) 146.dp else 94.dp
+                        val trayExtra = if (activeInlineTray != 0) 268.dp else 0.dp
+                        val composerExtraBottom = (if (replyingToMsg != null || editingMsg != null) 146.dp else 94.dp) + trayExtra
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             reverseLayout = true,
@@ -715,6 +735,11 @@ fun ChatDetailScreen(
                             .navigationBarsPadding()
                             .padding(start = 12.dp, end = 12.dp, top = 22.dp, bottom = 10.dp)
                     ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(GoogleMessagesMotion.snappySpring())
+                        ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Bottom
@@ -884,12 +909,55 @@ fun ChatDetailScreen(
                                                 .padding(horizontal = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            IconButton(onClick = { showAttachSheet = true }) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.AddCircleOutline,
-                                                    contentDescription = "Add attachment or poll",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
+                                            val plusRotation by animateFloatAsState(
+                                                targetValue = if (activeInlineTray == 1) 45f else 0f,
+                                                animationSpec = GoogleMessagesMotion.snappySpring(),
+                                                label = "plusMorphRotation"
+                                            )
+                                            val plusBg by animateColorAsState(
+                                                targetValue = if (activeInlineTray == 1) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    Color.Transparent
+                                                },
+                                                label = "plusMorphBg"
+                                            )
+                                            val plusFg by animateColorAsState(
+                                                targetValue = if (activeInlineTray == 1) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                label = "plusMorphFg"
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    if (activeInlineTray == 1) {
+                                                        activeInlineTray = 0
+                                                    } else {
+                                                        keyboardController?.hide()
+                                                        activeInlineTray = 1
+                                                    }
+                                                }
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .clip(CircleShape)
+                                                        .background(plusBg),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (activeInlineTray == 1) {
+                                                            Icons.Rounded.Add
+                                                        } else {
+                                                            Icons.Outlined.AddCircleOutline
+                                                        },
+                                                        contentDescription = "Attachments",
+                                                        tint = plusFg,
+                                                        modifier = Modifier.rotate(plusRotation)
+                                                    )
+                                                }
                                             }
                                             Box(
                                                 modifier = Modifier
@@ -915,18 +983,41 @@ fun ChatDetailScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .focusRequester(composerFocusRequester)
+                                                        .onFocusChanged { st ->
+                                                            if (st.isFocused && activeInlineTray != 0) {
+                                                                activeInlineTray = 0
+                                                            }
+                                                        }
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    if (activeInlineTray == 2) {
+                                                        activeInlineTray = 0
+                                                        runCatching { composerFocusRequester.requestFocus() }
+                                                        keyboardController?.show()
+                                                    } else {
+                                                        keyboardController?.hide()
+                                                        activeInlineTray = 2
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (activeInlineTray == 2) {
+                                                        Icons.Rounded.Keyboard
+                                                    } else {
+                                                        Icons.Outlined.SentimentSatisfied
+                                                    },
+                                                    contentDescription = "Emoji",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                             if (draftText.isEmpty()) {
-                                                IconButton(onClick = { showPollDialog = true }) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.Poll,
-                                                        contentDescription = "Create poll",
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
                                                 IconButton(
-                                                    onClick = { showInAppMediaPicker = true }
+                                                    onClick = {
+                                                        activeInlineTray = 0
+                                                        showInAppMediaPicker = true
+                                                    }
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Outlined.Image,
@@ -1002,6 +1093,97 @@ fun ChatDetailScreen(
                                     }
                                 }
                             }
+                        }
+
+                        // Inline IME-height Google Messages Attachment / Emoji Tray
+                        if (activeInlineTray == 1) {
+                            Spacer(Modifier.height(10.dp))
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(256.dp),
+                                shape = RoundedCornerShape(24.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                                    verticalArrangement = Arrangement.SpaceEvenly
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceEvenly
+                                    ) {
+                                        InlineTrayAction(
+                                            label = "Gallery",
+                                            icon = Icons.Rounded.PhotoLibrary,
+                                            bg = MaterialTheme.colorScheme.primaryContainer,
+                                            fg = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            onClick = {
+                                                activeInlineTray = 0
+                                                showInAppMediaPicker = true
+                                            }
+                                        )
+                                        InlineTrayAction(
+                                            label = "Camera",
+                                            icon = Icons.Rounded.CameraAlt,
+                                            bg = MaterialTheme.colorScheme.secondaryContainer,
+                                            fg = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            onClick = {
+                                                activeInlineTray = 0
+                                                showInAppMediaPicker = true
+                                            }
+                                        )
+                                        InlineTrayAction(
+                                            label = "Files",
+                                            icon = Icons.Rounded.Description,
+                                            bg = MaterialTheme.colorScheme.tertiaryContainer,
+                                            fg = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            onClick = {
+                                                activeInlineTray = 0
+                                                documentPicker.launch(arrayOf("*/*"))
+                                            }
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceEvenly
+                                    ) {
+                                        InlineTrayAction(
+                                            label = "Poll",
+                                            icon = Icons.Rounded.Poll,
+                                            bg = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            fg = MaterialTheme.colorScheme.onSurface,
+                                            onClick = {
+                                                activeInlineTray = 0
+                                                showPollDialog = true
+                                            }
+                                        )
+                                        InlineTrayAction(
+                                            label = "Picker",
+                                            icon = Icons.Outlined.Image,
+                                            bg = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            fg = MaterialTheme.colorScheme.onSurface,
+                                            onClick = {
+                                                activeInlineTray = 0
+                                                visualMediaPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (activeInlineTray == 2) {
+                            Spacer(Modifier.height(10.dp))
+                            InlineEmojiTray(
+                                onPickEmoji = { emoji -> draftText += emoji },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(256.dp)
+                            )
+                        }
                         }
                     }
                     }
@@ -1640,29 +1822,85 @@ fun ChatInfoScreen(
     var showEditSubjectDialog by remember { mutableStateOf(false) }
     var showEditDescDialog by remember { mutableStateOf(false) }
 
-    LazyColumn(
+    val infoListState = rememberLazyListState()
+    val showCollapsedTitle by remember {
+        derivedStateOf {
+            infoListState.firstVisibleItemIndex > 0 || infoListState.firstVisibleItemScrollOffset > 150
+        }
+    }
+    val collapsedAlpha by animateFloatAsState(
+        targetValue = if (showCollapsedTitle) 1f else 0f,
+        animationSpec = GoogleMessagesMotion.fadeEnterSpec(200),
+        label = "chatInfoHeaderFade"
+    )
+
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-        contentPadding = PaddingValues(bottom = 48.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
-        item(key = "top_back") {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .weight(1f)
+                    .graphicsLayer { alpha = collapsedAlpha },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+                Surface(
+                    modifier = Modifier.size(32.dp),
+                    shape = CircleShape,
+                    color = avatarBg
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (!avatarPath.isNullOrBlank()) {
+                            AsyncImage(
+                                model = File(avatarPath),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = displayName.take(1).uppercase(),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = avatarFg
+                            )
+                        }
+                    }
                 }
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
+
+        val infoNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        LazyColumn(
+            state = infoListState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(bottom = infoNavBottom + 36.dp)
+        ) {
 
         // Centered 88dp hero avatar + display name
         item(key = "hero_profile") {
@@ -2211,6 +2449,8 @@ fun ChatInfoScreen(
             }
         }
     }
+    }
+
     if (showMediaVisDialog) {
         AlertDialog(
             onDismissRequest = { showMediaVisDialog = false },
@@ -2451,5 +2691,95 @@ private fun formatDayTimeDivider(tsMs: Long): String {
         now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
             now.get(Calendar.DAY_OF_YEAR) - then.get(Calendar.DAY_OF_YEAR) == 1 -> "Yesterday • $timeStr"
         else -> "${SimpleDateFormat("EEEE, d MMM", Locale.getDefault()).format(Date(tsMs))} • $timeStr"
+    }
+}
+
+@Composable
+private fun InlineTrayAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    bg: Color,
+    fg: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .width(84.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp)
+    ) {
+        Surface(
+            modifier = Modifier.size(52.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = bg
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = fg,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
+        )
+    }
+}
+
+private val QuickEmojiGrid = listOf(
+    "😂", "❤️", "😍", "🙏", "🔥", "👍", "😭", "😊",
+    "🤣", "😘", "🥰", "😁", "✨", "🎉", "💯", "🙌",
+    "😎", "🤔", "😢", "😡", "🤯", "🥳", "😴", "🤝",
+    "👏", "💪", "🫶", "🤩", "😅", "😇", "😉", "😌",
+    "👌", "✌️", "🤞", "🫡", "🥹", "😬", "🫠", "👀"
+)
+
+@Composable
+private fun InlineEmojiTray(
+    onPickEmoji: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            QuickEmojiGrid.chunked(8).forEach { rowEmojis ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    rowEmojis.forEach { emoji ->
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable { onPickEmoji(emoji) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = emoji,
+                                style = MaterialTheme.typography.headlineSmall
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

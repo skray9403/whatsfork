@@ -1,5 +1,14 @@
 package com.whatsfork.app.ui.screens
 
+import androidx.compose.ui.graphics.graphicsLayer
+
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -254,18 +263,7 @@ fun ChatsRoot(
                         }
                     }
 
-                    IconButton(
-                        onClick = onSearchClick,
-                        modifier = Modifier.semantics { contentDescription = "Search conversations" }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
 
-                    Spacer(Modifier.width(2.dp))
 
                     val ownAvatarPath = avatarPaths["me"]
                     LaunchedEffect(Unit) { onRequestAvatar("me") }
@@ -300,22 +298,76 @@ fun ChatsRoot(
                 }
             }
 
+            // Pull-down-to-search nested scroll detector (when at top of chat list)
+            val density = LocalDensity.current
+            val pullTriggerPx = with(density) { 76.dp.toPx() }
+            var pullDownPx by remember { mutableFloatStateOf(0f) }
+            var pullHapticFired by remember { mutableStateOf(false) }
+            val pullToSearchConnection = remember(listState, onSearchClick) {
+                object : NestedScrollConnection {
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (source == NestedScrollSource.UserInput && pullDownPx > 0f && available.y < 0f) {
+                            pullDownPx = (pullDownPx + available.y).coerceAtLeast(0f)
+                            if (pullDownPx < pullTriggerPx) pullHapticFired = false
+                            return Offset(0f, available.y)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource
+                    ): Offset {
+                        if (
+                            source == NestedScrollSource.UserInput &&
+                            available.y > 0f &&
+                            listState.firstVisibleItemIndex == 0 &&
+                            listState.firstVisibleItemScrollOffset == 0
+                        ) {
+                            val next = (pullDownPx + available.y * 0.55f).coerceIn(0f, pullTriggerPx * 1.45f)
+                            if (next >= pullTriggerPx && !pullHapticFired) {
+                                pullHapticFired = true
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            pullDownPx = next
+                            return Offset(0f, available.y)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        if (pullDownPx >= pullTriggerPx) {
+                            pullDownPx = 0f
+                            pullHapticFired = false
+                            onSearchClick()
+                        } else if (pullDownPx > 0f) {
+                            pullDownPx = 0f
+                            pullHapticFired = false
+                        }
+                        return Velocity.Zero
+                    }
+                }
+            }
+
             // 1:1 M3E rounded-top elevated conversation sheet (`surfaceContainerLowest`)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .nestedScroll(pullToSearchConnection),
                 shape = RoundedCornerShape(
                     topStart = WhatsForkRadii.SheetTop,
                     topEnd = WhatsForkRadii.SheetTop
                 ),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest
             ) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 128.dp)
-                ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 10.dp, bottom = 128.dp)
+                    ) {
                     if (connectionState == ConnectionState.CLIENT_OUTDATED_405) {
                         item(key = "banner_405") {
                             Surface(
@@ -459,6 +511,56 @@ fun ChatsRoot(
                                     }
                                 }
                             )
+                        }
+                    }
+                    }
+
+                    // Pull-down search indicator pill
+                    val pullProgress = (pullDownPx / pullTriggerPx).coerceIn(0f, 1f)
+                    if (pullProgress > 0.08f) {
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 12.dp)
+                                .graphicsLayer {
+                                    alpha = pullProgress
+                                    scaleX = 0.85f + 0.15f * pullProgress
+                                    scaleY = 0.85f + 0.15f * pullProgress
+                                    translationY = pullDownPx * 0.28f
+                                },
+                            shape = CircleShape,
+                            color = if (pullProgress >= 1f) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            shadowElevation = 4.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = if (pullProgress >= 1f) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (pullProgress >= 1f) "Release to search" else "Pull to search",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (pullProgress >= 1f) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
                         }
                     }
                 }

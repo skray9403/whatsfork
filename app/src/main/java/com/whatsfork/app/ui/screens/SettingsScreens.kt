@@ -1,5 +1,11 @@
 package com.whatsfork.app.ui.screens
 
+import androidx.compose.material3.IconButton
+
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.layout.navigationBars
 import android.Manifest
 import android.content.Intent
@@ -112,6 +118,7 @@ private data class SettingsHubEntry(
     val onClick: () -> Unit
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsRoot(
     prefs: UserPreferences,
@@ -230,21 +237,40 @@ fun SettingsRoot(
         )
     )
 
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainer)
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
     ) {
-        FloatingPillHeader(
-            title = "Settings",
-            leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onLeadingClick = onBack,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        LargeTopAppBar(
+            title = {
+                Text(
+                    text = "Settings",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            },
+            colors = TopAppBarDefaults.largeTopAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+            ),
+            scrollBehavior = scrollBehavior
         )
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = navBottom + 32.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = navBottom + 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Crisp Google Messages-style Hero Profile Card
@@ -453,18 +479,20 @@ private fun SettingsSegmentedStack(entries: List<SettingsHubEntry>) {
 private fun SettingsSectionHeader(title: String) {
     Text(
         text = title,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 6.dp)
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.padding(start = 12.dp, top = 16.dp, bottom = 8.dp)
     )
 }
 
 @Composable
 private fun SettingsDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 16.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     )
 }
 
@@ -564,7 +592,7 @@ fun StorageAndDeviceSettingsScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             item(key = "connection_section") {
-                SettingsSectionHeader("CONNECTION & BRIDGE")
+                SettingsSectionHeader("Connection and bridge")
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
@@ -655,7 +683,7 @@ fun StorageAndDeviceSettingsScreen(
             }
 
             item(key = "storage_section") {
-                SettingsSectionHeader("DECRYPTED MEDIA & AVATAR CACHE")
+                SettingsSectionHeader("Decrypted media and avatar cache")
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
@@ -721,7 +749,7 @@ fun NotificationSettingsScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             item(key = "in_app_toggles") {
-                SettingsSectionHeader("IN-APP ALERTS")
+                SettingsSectionHeader("In-app alerts")
                 Surface(
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
                     color = MaterialTheme.colorScheme.surfaceContainerLow
@@ -752,7 +780,7 @@ fun NotificationSettingsScreen(
             }
 
             item(key = "system_channels") {
-                SettingsSectionHeader("ANDROID NOTIFICATION CHANNELS")
+                SettingsSectionHeader("Android notification channels")
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
@@ -839,7 +867,7 @@ fun PrivacySettingsScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             item(key = "receipts_presence_group") {
-                SettingsSectionHeader("MESSAGING PRIVACY")
+                SettingsSectionHeader("Messaging privacy")
                 Surface(
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
                     color = MaterialTheme.colorScheme.surfaceContainerLow
@@ -877,7 +905,7 @@ fun PrivacySettingsScreen(
             }
 
             item(key = "app_lock_group") {
-                SettingsSectionHeader("SECURITY")
+                SettingsSectionHeader("Security")
                 Surface(
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
                     color = MaterialTheme.colorScheme.surfaceContainerLow
@@ -892,7 +920,7 @@ fun PrivacySettingsScreen(
             }
 
             item(key = "blocked_contacts_card") {
-                SettingsSectionHeader("BLOCKED CONTACTS (${blockedJids.size})")
+                SettingsSectionHeader("Blocked contacts (${blockedJids.size})")
                 Surface(
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
                     color = MaterialTheme.colorScheme.surfaceContainerLow
@@ -931,7 +959,7 @@ fun PrivacySettingsScreen(
             }
 
             item(key = "lock_screen_content") {
-                SettingsSectionHeader("LOCK-SCREEN NOTIFICATIONS")
+                SettingsSectionHeader("Lock-screen notifications")
                 Surface(
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
                     color = MaterialTheme.colorScheme.surfaceContainerLow
@@ -961,7 +989,7 @@ fun PrivacySettingsScreen(
             }
 
             item(key = "danger_actions") {
-                SettingsSectionHeader("DEVICE MANAGEMENT")
+                SettingsSectionHeader("Device management")
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
                         onClick = onUnlinkDevice,
@@ -1031,7 +1059,7 @@ fun AppearanceSettingsScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             item(key = "theme_segmented") {
-                SettingsSectionHeader("THEME")
+                SettingsSectionHeader("Theme")
                 SingleChoiceSegmentedButtonRow(
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1047,7 +1075,7 @@ fun AppearanceSettingsScreen(
                 }
             }
             item(key = "motion_card") {
-                SettingsSectionHeader("MOTION")
+                SettingsSectionHeader("Motion")
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),

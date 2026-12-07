@@ -352,11 +352,11 @@ fun InAppMediaPickerSheet(
                                         )
                                     }
                                 } else {
-                                    // Expanded Google Messages header: ← To <recipient> | Collections
+                                    // Expanded 1:1 Google Messages header: ← To <recipient>
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         IconButton(onClick = { isGalleryExpanded = false }) {
@@ -374,9 +374,52 @@ fun InAppMediaPickerSheet(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
+                                    }
+
+                                    // 1:1 Google Messages 2-segment Photos | Collections pill bar
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                                            .padding(bottom = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         Surface(
-                                            shape = CircleShape,
-                                            color = Color.White.copy(alpha = 0.12f),
+                                            modifier = Modifier.weight(1f).height(42.dp),
+                                            shape = RoundedCornerShape(
+                                                topStart = 22.dp, bottomStart = 22.dp,
+                                                topEnd = 6.dp, bottomEnd = 6.dp
+                                            ),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            onClick = { filterTab = "All" }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxSize(),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.PhotoLibrary,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = "Photos",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            modifier = Modifier.weight(1f).height(42.dp),
+                                            shape = RoundedCornerShape(
+                                                topStart = 6.dp, bottomStart = 6.dp,
+                                                topEnd = 22.dp, bottomEnd = 22.dp
+                                            ),
+                                            color = Color.White.copy(alpha = 0.10f),
                                             onClick = {
                                                 systemPickerLauncher.launch(
                                                     PickVisualMediaRequest(
@@ -386,54 +429,22 @@ fun InAppMediaPickerSheet(
                                             }
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                modifier = Modifier.fillMaxSize(),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Collections,
                                                     contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(15.dp)
+                                                    tint = Color.White.copy(alpha = 0.9f),
+                                                    modifier = Modifier.size(18.dp)
                                                 )
+                                                Spacer(Modifier.width(8.dp))
                                                 Text(
                                                     text = "Collections",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = Color.White
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.width(6.dp))
-                                    }
-
-                                    // Compact Filter Pills in Expanded Mode
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 4.dp)
-                                            .padding(bottom = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        listOf("All", "Photos", "Videos").forEach { tab ->
-                                            val active = filterTab == tab
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = if (active) {
-                                                    MaterialTheme.colorScheme.primaryContainer
-                                                } else {
-                                                    Color.White.copy(alpha = 0.09f)
-                                                },
-                                                onClick = { filterTab = tab }
-                                            ) {
-                                                Text(
-                                                    text = tab,
                                                     style = MaterialTheme.typography.labelLarge,
-                                                    color = if (active) {
-                                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                                    } else {
-                                                        Color.White.copy(alpha = 0.82f)
-                                                    },
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color.White.copy(alpha = 0.9f)
                                                 )
                                             }
                                         }

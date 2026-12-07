@@ -32,7 +32,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -138,74 +138,80 @@ fun CascadingMessageContextMenu(
                 ),
             horizontalAlignment = bubbleAlignment
         ) {
-            // 1. Floating reaction bar (1:1 Google Messages white/surfaceContainerLowest pill)
-            Surface(
+            // 1. Floating reaction bar + detached '+' circle to the right (1:1 Google Messages)
+            Row(
                 modifier = Modifier
                     .graphicsLayer {
                         scaleX = pillScale.value
                         scaleY = pillScale.value
                         alpha = overlayAlpha.value
                     },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shadowElevation = 8.dp
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shadowElevation = 8.dp
                 ) {
-                    activeEmojis.forEachIndexed { idx, emoji ->
-                        val emojiScale = remember(showMoreEmojis) {
-                            Animatable(if (reducedMotion) 1f else 0.55f)
-                        }
-                        LaunchedEffect(showMoreEmojis) {
-                            if (!reducedMotion) {
-                                delay(idx * 20L)
-                                emojiScale.animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMedium
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        activeEmojis.forEachIndexed { idx, emoji ->
+                            val emojiScale = remember(showMoreEmojis) {
+                                Animatable(if (reducedMotion) 1f else 0.55f)
+                            }
+                            LaunchedEffect(showMoreEmojis) {
+                                if (!reducedMotion) {
+                                    delay(idx * 18L)
+                                    emojiScale.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = GoogleMessagesMotion.snappySpring()
                                     )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .graphicsLayer {
+                                        scaleX = emojiScale.value
+                                        scaleY = emojiScale.value
+                                    }
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onReact(emoji)
+                                        onDismiss()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = emoji,
+                                    style = MaterialTheme.typography.titleLarge
                                 )
                             }
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .graphicsLayer {
-                                    scaleX = emojiScale.value
-                                    scaleY = emojiScale.value
-                                }
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onReact(emoji)
-                                    onDismiss()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = emoji,
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                        }
                     }
+                }
 
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showMoreEmojis = !showMoreEmojis
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
+                // Detached circular '+' (more reactions) button
+                Surface(
+                    modifier = Modifier.size(46.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shadowElevation = 8.dp,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showMoreEmojis = !showMoreEmojis
+                    }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Outlined.AddReaction,
                             contentDescription = "More reactions",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
@@ -249,7 +255,7 @@ fun CascadingMessageContextMenu(
             // 3. Floating Material 3 Expressive action card directly beneath bubble
             Surface(
                 modifier = Modifier
-                    .width(224.dp)
+                    .width(200.dp)
                     .graphicsLayer {
                         alpha = overlayAlpha.value
                         scaleX = 0.94f + 0.06f * overlayAlpha.value
@@ -262,7 +268,7 @@ fun CascadingMessageContextMenu(
                 Column(modifier = Modifier.padding(vertical = 8.dp)) {
                     if (!primaryUrl.isNullOrBlank() && onOpenLink != null) {
                         ContextMenuRow(
-                            icon = Icons.Rounded.OpenInNew,
+                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
                             label = "Open link",
                             onClick = {
                                 onOpenLink(primaryUrl)
@@ -370,10 +376,10 @@ private fun ContextMenuRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 42.dp)
             .bouncyPress(0.97f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(

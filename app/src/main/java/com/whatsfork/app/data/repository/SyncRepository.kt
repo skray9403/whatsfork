@@ -1416,65 +1416,145 @@ class SyncRepository(
                 (chat.jid.endsWith("@lid") ||
                     chat.displayName.startsWith("WhatsApp User", ignoreCase = true) ||
                     ContactPhoneFormatter.isUnformattedNumericName(chat.displayName))
-        }.take(40)
+        }
         if (targets.isEmpty()) return@withContext 0
 
-        val res = bridge.sendCommand(
-            type = "RESOLVE_USERS",
-            params = mapOf("jids" to JSONArray(targets.map { it.jid }))
-        )
-        val raw = res.getOrNull() ?: return@withContext 0
-        val arr = runCatching { JSONObject(raw).optJSONArray("users") }.getOrNull() ?: return@withContext 0
-        val chatByJid = targets.associateBy { it.jid }
-        val contactByPhoneKey = buildMap<String, String> {
-            _contacts.value.forEach { c ->
-                if (c.name.isNotBlank() && !ContactPhoneFormatter.isUnformattedNumericName(c.name)) {
-                    ContactPhoneFormatter.phoneLookupKeys(c.phone.ifBlank { c.jid }).forEach { k ->
-                        putIfAbsent(k, c.name)
+        // Build complete phone -> name map from BOTH Android device contacts & WhatsApp contacts
+        val contactByPhoneKey = mutableMapOf<String, String>()
+        val hasContactsPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasContactsPerm) {
+            runCatching {
+                context.contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                        ContactsContract.CommonDataKinds.Phone.NUMBER
+                    ),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    while (cursor.moveToNext()) {
+                        val name = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
+                        val num = if (numIdx >= 0) cursor.getString(numIdx)?.trim().orEmpty() else ""
+                        if (name.isNotBlank() && num.isNotBlank()) {
+                            ContactPhoneFormatter.phoneLookupKeys(num).forEach { k ->
+                                contactByPhoneKey.putIfAbsent(k, name)
+                            }
+                        }
                     }
                 }
             }
         }
-        var resolvedCount = 0
-
-        for (i in 0 until arr.length()) {
-            val item = arr.optJSONObject(i) ?: continue
-            val jid = item.optString("jid").takeIf { it.isNotBlank() } ?: continue
-            val existing = chatByJid[jid] ?: continue
-            val phone = item.optString("phone").trim()
-            val verifiedName = item.optString("verifiedName").trim()
-
-            if (phone.isNotBlank() && jid.endsWith("@lid")) {
-                val pnJid = if (phone.contains("@")) phone else "$phone@s.whatsapp.net"
-                db.lidMappingDao().upsert(LidMappingEntity(lidJid = jid, phoneJid = pnJid, updatedAtMs = System.currentTimeMillis()))
+        _contacts.value.forEach { c ->
+            if (c.name.isNotBlank() && !ContactPhoneFormatter.isUnformattedNumericName(c.name)) {
+                ContactPhoneFormatter.phoneLookupKeys(c.phone.ifBlank { c.jid }).forEach { k ->
+                    contactByPhoneKey.putIfAbsent(k, c.name)
+                }
             }
+        }
 
-            val contactMatch = if (phone.isNotBlank()) {
-                ContactPhoneFormatter.phoneLookupKeys(phone).firstNotNullOfOrNull { contactByPhoneKey[it] }
+        var resolvedCount = 0
+        val stillUnresolved = mutableListOf<ChatEntity>()
+
+        // Pass 1: Local instant resolution via LidMappingDao + device contacts + existing message senderName
+        for (existing in targets) {
+            val mappedPn = if (existing.jid.endsWith("@lid")) {
+                db.lidMappingDao().resolvePhoneJid(existing.jid)
+            } else {
+                null
+            }
+            val phoneCandidate = mappedPn ?: existing.phoneNumber.ifBlank {
+                if (!existing.jid.endsWith("@lid")) existing.jid else ""
+            }
+            val contactMatch = if (phoneCandidate.isNotBlank()) {
+                ContactPhoneFormatter.phoneLookupKeys(phoneCandidate).firstNotNullOfOrNull { contactByPhoneKey[it] }
+            } else null
+
+            val msgSenderFallback = if (contactMatch.isNullOrBlank()) {
+                db.messageDao().getMessagesForChatOnce(existing.jid)
+                    .asReversed()
+                    .firstOrNull { !it.fromMe && it.senderName.isNotBlank() &&
+                        !it.senderName.startsWith("WhatsApp User", ignoreCase = true) &&
+                        !ContactPhoneFormatter.isUnformattedNumericName(it.senderName)
+                    }?.senderName
             } else null
 
             val bestName = when {
                 !contactMatch.isNullOrBlank() -> contactMatch
-                verifiedName.isNotBlank() -> verifiedName
-                phone.isNotBlank() -> ContactPhoneFormatter.formatPhoneNumber(phone, isLid = false)
+                !msgSenderFallback.isNullOrBlank() -> msgSenderFallback
+                !mappedPn.isNullOrBlank() -> ContactPhoneFormatter.formatPhoneNumber(mappedPn, isLid = false)
                 else -> ""
             }
-            val bestPhone = if (phone.isNotBlank()) {
-                ContactPhoneFormatter.formatPhoneNumber(phone, isLid = false)
+            val bestPhone = if (phoneCandidate.isNotBlank() && !phoneCandidate.endsWith("@lid")) {
+                ContactPhoneFormatter.formatPhoneNumber(phoneCandidate, isLid = false)
             } else {
                 existing.phoneNumber
             }
 
             if (bestName.isNotBlank() && (bestName != existing.displayName || bestPhone != existing.phoneNumber)) {
-                db.chatDao().upsertChats(
-                    listOf(
-                        existing.copy(
-                            displayName = bestName,
-                            phoneNumber = bestPhone
+                db.chatDao().upsertChats(listOf(existing.copy(displayName = bestName, phoneNumber = bestPhone)))
+                resolvedCount++
+            }
+            if (contactMatch.isNullOrBlank() && (existing.jid.endsWith("@lid") || existing.displayName.startsWith("WhatsApp User", ignoreCase = true))) {
+                stillUnresolved.add(existing)
+            }
+        }
+
+        // Pass 2: Network RESOLVE_USERS in batches of 40 for all remaining unresolved chats
+        for (chunk in stillUnresolved.chunked(40)) {
+            val res = bridge.sendCommand(
+                type = "RESOLVE_USERS",
+                params = mapOf("jids" to JSONArray(chunk.map { it.jid }))
+            )
+            val raw = res.getOrNull() ?: continue
+            val arr = runCatching { JSONObject(raw).optJSONArray("users") }.getOrNull() ?: continue
+            val chatByJid = chunk.associateBy { it.jid }
+
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val jid = item.optString("jid").takeIf { it.isNotBlank() } ?: continue
+                val existing = db.chatDao().getChat(jid) ?: chatByJid[jid] ?: continue
+                val phone = item.optString("phone").trim()
+                val verifiedName = item.optString("verifiedName").trim()
+
+                if (phone.isNotBlank() && jid.endsWith("@lid")) {
+                    val pnJid = if (phone.contains("@")) phone else "$phone@s.whatsapp.net"
+                    db.lidMappingDao().upsert(LidMappingEntity(lidJid = jid, phoneJid = pnJid, updatedAtMs = System.currentTimeMillis()))
+                }
+
+                val contactMatch = if (phone.isNotBlank()) {
+                    ContactPhoneFormatter.phoneLookupKeys(phone).firstNotNullOfOrNull { contactByPhoneKey[it] }
+                } else null
+
+                val bestName = when {
+                    !contactMatch.isNullOrBlank() -> contactMatch
+                    verifiedName.isNotBlank() -> verifiedName
+                    phone.isNotBlank() -> ContactPhoneFormatter.formatPhoneNumber(phone, isLid = false)
+                    else -> ""
+                }
+                val bestPhone = if (phone.isNotBlank()) {
+                    ContactPhoneFormatter.formatPhoneNumber(phone, isLid = false)
+                } else {
+                    existing.phoneNumber
+                }
+
+                if (bestName.isNotBlank() && (bestName != existing.displayName || bestPhone != existing.phoneNumber)) {
+                    db.chatDao().upsertChats(
+                        listOf(
+                            existing.copy(
+                                displayName = bestName,
+                                phoneNumber = bestPhone
+                            )
                         )
                     )
-                )
-                resolvedCount++
+                    resolvedCount++
+                }
             }
         }
         resolvedCount
@@ -1718,21 +1798,51 @@ class SyncRepository(
                 syncContactsAndEnrichChats()
             }
             is WaEvent.HistorySyncData -> {
+                val existingByJid = db.chatDao().getAllChatsOnce().associateBy { it.jid }
+                val latestMsgByChat = event.messages
+                    .filterNot { it.chatJid == "status@broadcast" || it.chatJid.endsWith("@newsletter") }
+                    .groupBy { it.chatJid }
+                    .mapValues { (_, list) -> list.maxByOrNull { it.tsMs } }
                 val chatEntities = event.chats
                     .filterNot { it.jid == "status@broadcast" || it.jid.endsWith("@newsletter") }
                     .map { c ->
-                    ChatEntity(
-                        jid = c.jid,
-                        displayName = c.displayName.ifBlank { c.phone.ifBlank { c.jid } },
-                        phoneNumber = c.phone,
-                        lastMessagePreview = c.lastPreview.ifBlank { "Synced chat" },
-                        lastMessageTimestampMs = c.lastTsMs,
-                        unreadCount = c.unreadCount,
-                        isPinned = c.isPinned,
-                        isArchived = c.isArchived,
-                        isGroup = c.isGroup
-                    )
-                }
+                        val prev = existingByJid[c.jid]
+                        val incomingName = c.displayName.ifBlank { c.phone.ifBlank { c.jid } }
+                        val keepPrevName = prev != null &&
+                            prev.displayName.isNotBlank() &&
+                            !prev.displayName.startsWith("WhatsApp User", ignoreCase = true) &&
+                            !ContactPhoneFormatter.isUnformattedNumericName(prev.displayName) &&
+                            (ContactPhoneFormatter.isUnformattedNumericName(incomingName) ||
+                                incomingName.endsWith("@lid") ||
+                                incomingName.startsWith("WhatsApp User", ignoreCase = true))
+                        val latestChunkMsg = latestMsgByChat[c.jid]
+                        val chunkPreview = latestChunkMsg?.let { m ->
+                            m.text.ifBlank { formatMediaLabel(m.mediaType, m.fileName).orEmpty() }
+                        }.orEmpty()
+                        val resolvedPreview = when {
+                            c.lastPreview.isNotBlank() && c.lastPreview != "Synced chat" -> c.lastPreview
+                            chunkPreview.isNotBlank() -> chunkPreview
+                            prev != null && prev.lastMessagePreview.isNotBlank() && prev.lastMessagePreview != "Synced chat" ->
+                                prev.lastMessagePreview
+                            else -> "Synced chat"
+                        }
+                        val resolvedTs = maxOf(
+                            c.lastTsMs,
+                            latestChunkMsg?.tsMs ?: 0L,
+                            prev?.lastMessageTimestampMs ?: 0L
+                        )
+                        ChatEntity(
+                            jid = c.jid,
+                            displayName = if (keepPrevName) prev!!.displayName else incomingName,
+                            phoneNumber = c.phone.ifBlank { prev?.phoneNumber.orEmpty() },
+                            lastMessagePreview = resolvedPreview,
+                            lastMessageTimestampMs = resolvedTs,
+                            unreadCount = c.unreadCount,
+                            isPinned = c.isPinned,
+                            isArchived = c.isArchived,
+                            isGroup = c.isGroup
+                        )
+                    }
                 // Filter out messages previously deleted by the user (ZapFast removal barrier)
                 val incomingIds = event.messages.map { it.msgId }.filter { it.isNotEmpty() }
                 val removedSet = if (incomingIds.isEmpty()) {

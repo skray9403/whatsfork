@@ -1,5 +1,8 @@
 package com.whatsfork.app.ui.screens
 
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.viewinterop.AndroidView
+import android.widget.VideoView
 import androidx.compose.foundation.layout.navigationBars
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -593,9 +596,10 @@ fun StatusViewerOverlay(
         }
     }
 
-    LaunchedEffect(activeStatus.id, confirmDelete, isLoadingMedia, isPaused) {
+    var videoDurationMs by remember(activeStatus.id) { mutableLongStateOf(0L) }
+    LaunchedEffect(activeStatus.id, confirmDelete, isLoadingMedia, isPaused, videoDurationMs) {
         if (confirmDelete || isLoadingMedia || isPaused) return@LaunchedEffect
-        val totalMs = 7000L
+        val totalMs = if (videoDurationMs > 1000L) videoDurationMs else 7000L
         val stepMs = 50L
         val startProgress = progress
         var elapsed = (startProgress * totalMs).toLong()
@@ -663,49 +667,70 @@ fun StatusViewerOverlay(
                 }
             }
             mediaFile != null && isVideoFile -> {
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = Color(0xFF1C1C20),
+                Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
+                        .fillMaxSize()
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(64.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Videocam,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(30.dp)
-                                )
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                setVideoPath(mediaFile.absolutePath)
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = false
+                                    if (mp.duration > 0) {
+                                        videoDurationMs = mp.duration.toLong()
+                                    }
+                                    start()
+                                }
+                                setOnCompletionListener {
+                                    if (currentIndex + 1 < queue.size) {
+                                        currentIndex += 1
+                                    } else {
+                                        onBack()
+                                    }
+                                }
                             }
-                        }
+                        },
+                        update = { vv ->
+                            if (isPaused || confirmDelete) {
+                                if (vv.isPlaying) vv.pause()
+                            } else {
+                                if (!vv.isPlaying) runCatching { vv.start() }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                val cleanVidCaption = activeStatus.previewText
+                    .removePrefix("Video · ")
+                    .trim()
+                    .takeIf {
+                        it.isNotBlank() &&
+                            !it.equals("[Video]", ignoreCase = true) &&
+                            !it.equals("Video status", ignoreCase = true)
+                    }
+                if (cleanVidCaption != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                                )
+                            )
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 22.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
-                            text = activeStatus.previewText.ifBlank { "Video status" },
-                            style = MaterialTheme.typography.titleMedium,
+                            text = cleanVidCaption,
+                            style = MaterialTheme.typography.bodyLarge,
                             color = Color.White,
                             textAlign = TextAlign.Center
                         )
-                        if (onOpenExternalVideo != null) {
-                            FilledTonalButton(
-                                onClick = { onOpenExternalVideo(mediaFile.absolutePath) },
-                                shape = CircleShape
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Play video")
-                            }
-                        }
                     }
                 }
             }
