@@ -138,80 +138,74 @@ fun CascadingMessageContextMenu(
                 ),
             horizontalAlignment = bubbleAlignment
         ) {
-            // 1. Floating reaction bar + detached '+' circle to the right (1:1 Google Messages)
-            Row(
+            // 1. Floating reaction bar (1:1 Google Messages white/surfaceContainerLowest pill)
+            Surface(
                 modifier = Modifier
                     .graphicsLayer {
                         scaleX = pillScale.value
                         scaleY = pillScale.value
                         alpha = overlayAlpha.value
                     },
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shadowElevation = 8.dp
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shadowElevation = 8.dp
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        activeEmojis.forEachIndexed { idx, emoji ->
-                            val emojiScale = remember(showMoreEmojis) {
-                                Animatable(if (reducedMotion) 1f else 0.55f)
-                            }
-                            LaunchedEffect(showMoreEmojis) {
-                                if (!reducedMotion) {
-                                    delay(idx * 18L)
-                                    emojiScale.animateTo(
-                                        targetValue = 1f,
-                                        animationSpec = GoogleMessagesMotion.snappySpring()
+                    activeEmojis.forEachIndexed { idx, emoji ->
+                        val emojiScale = remember(showMoreEmojis) {
+                            Animatable(if (reducedMotion) 1f else 0.55f)
+                        }
+                        LaunchedEffect(showMoreEmojis) {
+                            if (!reducedMotion) {
+                                delay(idx * 20L)
+                                emojiScale.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
                                     )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .graphicsLayer {
-                                        scaleX = emojiScale.value
-                                        scaleY = emojiScale.value
-                                    }
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onReact(emoji)
-                                        onDismiss()
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = emoji,
-                                    style = MaterialTheme.typography.titleLarge
                                 )
                             }
                         }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .graphicsLayer {
+                                    scaleX = emojiScale.value
+                                    scaleY = emojiScale.value
+                                }
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onReact(emoji)
+                                    onDismiss()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = emoji,
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                        }
                     }
-                }
 
-                // Detached circular '+' (more reactions) button
-                Surface(
-                    modifier = Modifier.size(46.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shadowElevation = 8.dp,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        showMoreEmojis = !showMoreEmojis
-                    }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showMoreEmojis = !showMoreEmojis
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.AddReaction,
                             contentDescription = "More reactions",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
@@ -255,7 +249,7 @@ fun CascadingMessageContextMenu(
             // 3. Floating Material 3 Expressive action card directly beneath bubble
             Surface(
                 modifier = Modifier
-                    .width(200.dp)
+                    .width(224.dp)
                     .graphicsLayer {
                         alpha = overlayAlpha.value
                         scaleX = 0.94f + 0.06f * overlayAlpha.value
@@ -376,10 +370,10 @@ private fun ContextMenuRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 42.dp)
+            .heightIn(min = 48.dp)
             .bouncyPress(0.97f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(

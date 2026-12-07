@@ -106,73 +106,37 @@ fun WhatsForkFloatingDock(
             .padding(bottom = 14.dp, start = 16.dp, end = 16.dp, top = 16.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Centered 1:1 Google Messages 2-tab floating pill (no separate bottom FAB)
+        Surface(
+            modifier = pillModifier
+                .wrapContentWidth()
+                .height(58.dp),
+            shape = RoundedCornerShape(999.dp),
+            color = dockBg,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            shadowElevation = 3.dp
         ) {
-            Surface(
-                modifier = pillModifier
-                    .wrapContentWidth()
-                    .height(58.dp),
-                shape = RoundedCornerShape(999.dp),
-                color = dockBg,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                shadowElevation = 2.dp
+            Row(
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DockTabItem(
-                        label = "Chats",
-                        selectedIcon = Icons.Rounded.ChatBubble,
-                        unselectedIcon = Icons.Outlined.ChatBubbleOutline,
-                        selected = activeTab == RootTab.CHATS,
-                        badgeCount = unreadChatsCount,
-                        onClick = { onSelectTab(RootTab.CHATS) }
-                    )
-                    DockTabItem(
-                        label = "Updates",
-                        selectedIcon = Icons.Rounded.DonutLarge,
-                        unselectedIcon = Icons.Outlined.DonutLarge,
-                        selected = activeTab == RootTab.STATUS,
-                        badgeCount = 0,
-                        onClick = { onSelectTab(RootTab.STATUS) }
-                    )
-                }
-            }
-
-            // Detached 58dp circular action FAB
-            val fabInteraction = remember { MutableInteractionSource() }
-            val fabPressed by fabInteraction.collectIsPressedAsState()
-            val fabScale by animateFloatAsState(
-                targetValue = if (fabPressed) 0.90f else 1f,
-                animationSpec = spatialSpec,
-                label = "dock_fab_scale"
-            )
-            Surface(
-                modifier = fabModifier
-                    .size(58.dp)
-                    .graphicsLayer {
-                        scaleX = fabScale
-                        scaleY = fabScale
-                    }
-                    .semantics { contentDescription = fabContentDesc },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shadowElevation = 2.dp,
-                onClick = onActionClick,
-                interactionSource = fabInteraction
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = fabIcon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                DockTabItem(
+                    label = "Chats",
+                    selectedIcon = Icons.Rounded.ChatBubble,
+                    unselectedIcon = Icons.Outlined.ChatBubbleOutline,
+                    selected = activeTab == RootTab.CHATS,
+                    badgeCount = unreadChatsCount,
+                    onClick = { onSelectTab(RootTab.CHATS) }
+                )
+                DockTabItem(
+                    label = "Updates",
+                    selectedIcon = Icons.Rounded.DonutLarge,
+                    unselectedIcon = Icons.Outlined.DonutLarge,
+                    selected = activeTab == RootTab.STATUS,
+                    badgeCount = 0,
+                    onClick = { onSelectTab(RootTab.STATUS) }
+                )
             }
         }
     }

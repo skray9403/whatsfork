@@ -2119,26 +2119,79 @@ impl BridgeRuntime {
                     }
                     let mut out = Vec::new();
                     if !parsed_jids.is_empty() {
-                        let usync_map = client
-                            .contacts()
-                            .get_user_info(&parsed_jids)
-                            .await
-                            .unwrap_or_default();
+                        // First check local LID->PN cache so we can query usync with @s.whatsapp.net
+                        // JIDs as well (WhatsApp usync often only returns verified_name for PN JIDs).
+                        let mut lid_pn_map: std::collections::HashMap<Jid, Jid> =
+                            std::collections::HashMap::new();
+                        let mut query_jids: Vec<Jid> = parsed_jids.clone();
                         for j in &parsed_jids {
-                            let mut phone = String::new();
                             if let Ok(Some(entry)) = client.get_lid_pn_entry(j).await {
                                 if !entry.phone_number.is_empty() {
-                                    phone = entry.phone_number.to_string();
+                                    let pn_str = format!("{}@s.whatsapp.net", entry.phone_number);
+                                    if let Ok(pn_jid) = pn_str.parse::<Jid>() {
+                                        if !query_jids.contains(&pn_jid) {
+                                            query_jids.push(pn_jid.clone());
+                                        }
+                                        lid_pn_map.insert(j.clone(), pn_jid);
+                                    }
                                 }
                             }
+                        }
+
+                        let mut usync_map = client
+                            .contacts()
+                            .get_user_info(&query_jids)
+                            .await
+                            .unwrap_or_default();
+
+                        // If usync discovered new PN JIDs for any @lid without verified_name yet,
+                        // do one follow-up usync batch on those PN JIDs to fetch business verified_name.
+                        let mut extra_pn_jids: Vec<Jid> = Vec::new();
+                        for j in &parsed_jids {
+                            if let Some(info) = usync_map.get(j) {
+                                let has_vn = info
+                                    .verified_name
+                                    .as_ref()
+                                    .and_then(|v| v.name.as_deref())
+                                    .map(|s| !s.trim().is_empty())
+                                    .unwrap_or(false);
+                                if !has_vn {
+                                    if let Some(ref pn) = info.pn_jid {
+                                        lid_pn_map.entry(j.clone()).or_insert_with(|| pn.clone());
+                                        if !usync_map.contains_key(pn) && !extra_pn_jids.contains(pn) {
+                                            extra_pn_jids.push(pn.clone());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !extra_pn_jids.is_empty() {
+                            if let Ok(extra_map) = client.contacts().get_user_info(&extra_pn_jids).await {
+                                for (k, v) in extra_map {
+                                    usync_map.insert(k, v);
+                                }
+                            }
+                        }
+
+                        for j in &parsed_jids {
+                            let mapped_pn = lid_pn_map.get(j);
+                            let mut phone = mapped_pn
+                                .map(|p| p.user.to_string())
+                                .unwrap_or_default();
                             let mut verified_name = String::new();
                             let mut is_business = false;
-                            if let Some(info) = usync_map.get(j) {
-                                is_business = info.is_business;
-                                if let Some(ref vn) = info.verified_name {
-                                    if let Some(ref name) = vn.name {
-                                        if !name.trim().is_empty() {
-                                            verified_name = name.trim().to_string();
+
+                            let candidates = [usync_map.get(j), mapped_pn.and_then(|p| usync_map.get(p))];
+                            for info in candidates.into_iter().flatten() {
+                                if info.is_business {
+                                    is_business = true;
+                                }
+                                if verified_name.is_empty() {
+                                    if let Some(ref vn) = info.verified_name {
+                                        if let Some(ref name) = vn.name {
+                                            if !name.trim().is_empty() {
+                                                verified_name = name.trim().to_string();
+                                            }
                                         }
                                     }
                                 }

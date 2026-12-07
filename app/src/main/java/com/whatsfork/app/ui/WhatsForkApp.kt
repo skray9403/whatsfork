@@ -194,10 +194,12 @@ fun WhatsForkApp(
             if (file == null) {
                 val rawErr = result.exceptionOrNull()?.message.orEmpty()
                 val friendly = when {
-                    rawErr.contains("404") || rawErr.contains("410") ->
+                    rawErr.contains("404") ||
+                        rawErr.contains("410") ||
+                        rawErr.contains("CDN rejected", ignoreCase = true) ||
+                        rawErr.contains("MediaFailure", ignoreCase = true) ||
+                        rawErr.contains("expired", ignoreCase = true) ->
                         "Media expired on WhatsApp servers"
-                    rawErr.isNotBlank() ->
-                        "Couldn't download: ${rawErr.take(90)}"
                     else ->
                         "Couldn't download media"
                 }
@@ -243,6 +245,7 @@ fun WhatsForkApp(
     val homePagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var predictiveBackEdge by remember { mutableStateOf(BackEventCompat.EDGE_LEFT) }
+    var committedPredictiveBack by remember { mutableStateOf(false) }
 
     val currentRoute = backStack.last()
     val previousRoute = backStack.getOrNull(backStack.lastIndex - 1) ?: AppRoute.Chats
@@ -263,6 +266,7 @@ fun WhatsForkApp(
                 predictiveBackProgress = backEvent.progress
                 predictiveBackEdge = backEvent.swipeEdge
             }
+            committedPredictiveBack = predictiveBackProgress > 0.05f
             predictiveBackProgress = 0f
             when {
                 backStack.size > 1 -> backStack.removeAt(backStack.lastIndex)
@@ -344,23 +348,43 @@ fun WhatsForkApp(
                 else -> {
                     SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        val isRootTarget = currentRoute is AppRoute.Chats ||
-                            currentRoute is AppRoute.Status ||
-                            currentRoute is AppRoute.Settings
-                        // Dimmed opaque backdrop during Predictive Back so the shrinking card never looks semi-transparent
+                        // Peek the real previous screen underneath during Predictive Back so the shrinking card never floats over a void
                         if (predictiveBackProgress > 0f) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(
-                                        MaterialTheme.colorScheme.scrim.copy(
-                                            alpha = 0.28f * (1f - predictiveBackProgress.coerceIn(0f, 1f))
-                                        )
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                            ) {
+                                if (previousRoute is AppRoute.Chats && currentRoute !is AppRoute.Chats) {
+                                    ChatsRoot(
+                                        chats = chats,
+                                        historySyncState = historySync,
+                                        connectionState = connectionState,
+                                        listState = chatsListState,
+                                        onChatClick = {},
+                                        onSearchClick = {},
+                                        onDiagnosticsClick = {},
+                                        onSettingsClick = {},
+                                        prefs = prefs,
+                                        contacts = contacts,
+                                        avatarPaths = avatarPaths,
+                                        onRequestAvatar = {}
                                     )
-                            )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            MaterialTheme.colorScheme.scrim.copy(
+                                                alpha = 0.26f * (1f - predictiveBackProgress.coerceIn(0f, 1f))
+                                            )
+                                        )
+                                )
+                            }
                         }
+                        val navTransitionState = Pair(currentRoute, backStack.size)
                         AnimatedContent(
-                            targetState = currentRoute,
+                            targetState = navTransitionState,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
@@ -375,30 +399,42 @@ fun WhatsForkApp(
                                         shadowElevation = 14.dp.toPx() * p
                                         clip = true
                                     }
-                                }
-                                .background(MaterialTheme.colorScheme.surfaceContainer),
+                                },
                             transitionSpec = {
-                                val enteringRoot = targetState is AppRoute.Chats ||
-                                    targetState is AppRoute.Status ||
-                                    targetState is AppRoute.Settings
-                                val leavingRoot = initialState is AppRoute.Chats ||
-                                    initialState is AppRoute.Status ||
-                                    initialState is AppRoute.Settings
-                                if (enteringRoot && leavingRoot) {
-                                    fadeIn(GoogleMessagesMotion.fadeEnterSpec(160)) togetherWith
-                                        fadeOut(GoogleMessagesMotion.fadeExitSpec(110))
-                                } else if (!enteringRoot) {
-                                    // Opaque Material Shared Axis X push (zero text/avatar bleed-through)
-                                    slideInHorizontally(GoogleMessagesMotion.enterSpec(340)) { it } togetherWith
-                                        slideOutHorizontally(GoogleMessagesMotion.enterSpec(340)) { -(it * 0.22f).toInt() }
+                                val (targetRoute, targetDepth) = targetState
+                                val (initialRoute, initialDepth) = initialState
+                                val isPop = targetDepth < initialDepth ||
+                                    (targetRoute is AppRoute.Chats && initialRoute !is AppRoute.Chats)
+                                val wasPredictive = committedPredictiveBack
+                                if (wasPredictive) {
+                                    committedPredictiveBack = false
+                                    // Seamless release from Predictive Back card without snapping back to scale 1f
+                                    (fadeIn(GoogleMessagesMotion.fadeEnterSpec(140)) togetherWith
+                                        (scaleOut(GoogleMessagesMotion.exitSpec(160), targetScale = 0.86f) +
+                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(140)))).apply {
+                                        targetContentZIndex = -1f
+                                    }
+                                } else if (isPop) {
+                                    // Opaque Material Shared Axis X pop: exiting screen stays ON TOP (targetContentZIndex = -1f)
+                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(300)) { -(it * 0.22f).toInt() } togetherWith
+                                        slideOutHorizontally(GoogleMessagesMotion.exitSpec(240)) { it }).apply {
+                                        targetContentZIndex = -1f
+                                    }
                                 } else {
-                                    // Opaque Material Shared Axis X pop
-                                    slideInHorizontally(GoogleMessagesMotion.enterSpec(300)) { -(it * 0.22f).toInt() } togetherWith
-                                        slideOutHorizontally(GoogleMessagesMotion.exitSpec(240)) { it }
+                                    // Opaque Material Shared Axis X push: entering screen slides ON TOP (targetContentZIndex = 1f)
+                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(340)) { it } togetherWith
+                                        slideOutHorizontally(GoogleMessagesMotion.enterSpec(340)) { -(it * 0.22f).toInt() }).apply {
+                                        targetContentZIndex = 1f
+                                    }
                                 }
                             },
                             label = "whatsforkRouteTransition"
-                        ) { route ->
+                        ) { (route, _) ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                        ) {
                         when (route) {
                             AppRoute.Chats -> {
                                 var isLoadingChannels by remember { mutableStateOf(false) }
@@ -470,6 +506,7 @@ fun WhatsForkApp(
                                                     scope.launch { app.syncRepository.deleteChats(jids) }
                                                 },
                                                 prefs = prefs,
+                                                contacts = contacts,
                                                 avatarPaths = avatarPaths,
                                                 onRequestAvatar = { jid -> app.syncRepository.ensureAvatarLoaded(jid, preview = true) }
                                             )
@@ -1313,6 +1350,7 @@ fun WhatsForkApp(
                             }
                         }
 
+                        }
                         }
 
                         if (currentRoute is AppRoute.Status) {

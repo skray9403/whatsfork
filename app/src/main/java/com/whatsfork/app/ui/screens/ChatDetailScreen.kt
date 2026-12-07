@@ -15,6 +15,11 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.ime
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedContent
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -230,6 +235,15 @@ fun ChatDetailScreen(
     var failedSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var activeInlineTray by remember { mutableIntStateOf(0) } // 0=none, 1=attach, 2=emoji
+    val trayDensity = LocalDensity.current
+    val currentImeBottomPx = WindowInsets.ime.getBottom(trayDensity)
+    var trackedTrayHeightDp by remember { mutableStateOf(268.dp) }
+    LaunchedEffect(currentImeBottomPx) {
+        if (currentImeBottomPx > 0) {
+            val measured = with(trayDensity) { currentImeBottomPx.toDp() }.coerceIn(220.dp, 360.dp)
+            trackedTrayHeightDp = measured
+        }
+    }
     var showInAppMediaPicker by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
     val composerFocusRequester = remember { FocusRequester() }
@@ -327,13 +341,7 @@ fun ChatDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                .then(
-                    if (selectedContextMsg != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                        Modifier.blur(12.dp)
-                    } else {
-                        Modifier
-                    }
-                )
+
                 .imePadding()
         ) {
             val headerSubtitle = when {
@@ -486,7 +494,7 @@ fun ChatDetailScreen(
                             newestFirst.indexOfFirst { it.fromMe && !it.isUnsupportedCall }
                         }
                         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        val trayExtra = if (activeInlineTray != 0) 268.dp else 0.dp
+                        val trayExtra = if (activeInlineTray != 0) trackedTrayHeightDp + 10.dp else 0.dp
                         val composerExtraBottom = (if (replyingToMsg != null || editingMsg != null) 146.dp else 94.dp) + trayExtra
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -726,14 +734,14 @@ fun ChatDetailScreen(
                                 Brush.verticalGradient(
                                     colorStops = arrayOf(
                                         0.0f to Color.Transparent,
-                                        0.35f to vignetteBase.copy(alpha = if (hasWallpaper) 0.40f else 0.58f),
-                                        0.74f to vignetteBase.copy(alpha = if (hasWallpaper) 0.72f else 0.84f),
-                                        1.0f to vignetteBase.copy(alpha = if (hasWallpaper) 0.84f else 0.92f)
+                                        0.42f to vignetteBase.copy(alpha = if (hasWallpaper) 0.22f else 0.28f),
+                                        0.78f to vignetteBase.copy(alpha = if (hasWallpaper) 0.48f else 0.54f),
+                                        1.0f to vignetteBase.copy(alpha = if (hasWallpaper) 0.64f else 0.72f)
                                     )
                                 )
                             )
                             .navigationBarsPadding()
-                            .padding(start = 12.dp, end = 12.dp, top = 22.dp, bottom = 10.dp)
+                            .padding(start = 12.dp, end = 12.dp, top = 26.dp, bottom = 8.dp)
                     ) {
                         Column(
                             modifier = Modifier
@@ -910,12 +918,12 @@ fun ChatDetailScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             val plusRotation by animateFloatAsState(
-                                                targetValue = if (activeInlineTray == 1) 45f else 0f,
+                                                targetValue = if (activeInlineTray != 0) 45f else 0f,
                                                 animationSpec = GoogleMessagesMotion.snappySpring(),
                                                 label = "plusMorphRotation"
                                             )
                                             val plusBg by animateColorAsState(
-                                                targetValue = if (activeInlineTray == 1) {
+                                                targetValue = if (activeInlineTray != 0) {
                                                     MaterialTheme.colorScheme.primaryContainer
                                                 } else {
                                                     Color.Transparent
@@ -923,7 +931,7 @@ fun ChatDetailScreen(
                                                 label = "plusMorphBg"
                                             )
                                             val plusFg by animateColorAsState(
-                                                targetValue = if (activeInlineTray == 1) {
+                                                targetValue = if (activeInlineTray != 0) {
                                                     MaterialTheme.colorScheme.onPrimaryContainer
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -932,7 +940,7 @@ fun ChatDetailScreen(
                                             )
                                             IconButton(
                                                 onClick = {
-                                                    if (activeInlineTray == 1) {
+                                                    if (activeInlineTray != 0) {
                                                         activeInlineTray = 0
                                                     } else {
                                                         keyboardController?.hide()
@@ -948,7 +956,7 @@ fun ChatDetailScreen(
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
-                                                        imageVector = if (activeInlineTray == 1) {
+                                                        imageVector = if (activeInlineTray != 0) {
                                                             Icons.Rounded.Add
                                                         } else {
                                                             Icons.Outlined.AddCircleOutline
@@ -992,39 +1000,15 @@ fun ChatDetailScreen(
                                             }
                                             IconButton(
                                                 onClick = {
-                                                    if (activeInlineTray == 2) {
-                                                        activeInlineTray = 0
-                                                        runCatching { composerFocusRequester.requestFocus() }
-                                                        keyboardController?.show()
-                                                    } else {
-                                                        keyboardController?.hide()
-                                                        activeInlineTray = 2
-                                                    }
+                                                    activeInlineTray = 0
+                                                    showInAppMediaPicker = true
                                                 }
                                             ) {
                                                 Icon(
-                                                    imageVector = if (activeInlineTray == 2) {
-                                                        Icons.Rounded.Keyboard
-                                                    } else {
-                                                        Icons.Outlined.SentimentSatisfied
-                                                    },
-                                                    contentDescription = "Emoji",
+                                                    imageVector = Icons.Outlined.Image,
+                                                    contentDescription = "Gallery",
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
-                                            }
-                                            if (draftText.isEmpty()) {
-                                                IconButton(
-                                                    onClick = {
-                                                        activeInlineTray = 0
-                                                        showInAppMediaPicker = true
-                                                    }
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.Image,
-                                                        contentDescription = "Camera or gallery",
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
                                             }
                                         }
                                     }
@@ -1095,94 +1079,122 @@ fun ChatDetailScreen(
                             }
                         }
 
-                        // Inline IME-height Google Messages Attachment / Emoji Tray
-                        if (activeInlineTray == 1) {
-                            Spacer(Modifier.height(10.dp))
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(256.dp),
-                                shape = RoundedCornerShape(24.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 16.dp, vertical = 20.dp),
-                                    verticalArrangement = Arrangement.SpaceEvenly
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceEvenly
-                                    ) {
-                                        InlineTrayAction(
-                                            label = "Gallery",
-                                            icon = Icons.Rounded.PhotoLibrary,
-                                            bg = MaterialTheme.colorScheme.primaryContainer,
-                                            fg = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            onClick = {
-                                                activeInlineTray = 0
-                                                showInAppMediaPicker = true
-                                            }
+                        // Smoothly animated inline IME-height Attachment & Emoji tray
+                        AnimatedVisibility(
+                            visible = activeInlineTray != 0,
+                            enter = expandVertically(GoogleMessagesMotion.enterSpec(240)) +
+                                fadeIn(GoogleMessagesMotion.fadeEnterSpec(180)),
+                            exit = shrinkVertically(GoogleMessagesMotion.exitSpec(180)) +
+                                fadeOut(GoogleMessagesMotion.fadeExitSpec(130))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Spacer(Modifier.height(10.dp))
+                                AnimatedContent(
+                                    targetState = activeInlineTray,
+                                    transitionSpec = {
+                                        fadeIn(GoogleMessagesMotion.fadeEnterSpec(160)) togetherWith
+                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(120))
+                                    },
+                                    label = "inlineTrayMode"
+                                ) { trayMode ->
+                                    if (trayMode == 2) {
+                                        InlineEmojiTray(
+                                            onPickEmoji = { emoji -> draftText += emoji },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(trackedTrayHeightDp)
                                         )
-                                        InlineTrayAction(
-                                            label = "Camera",
-                                            icon = Icons.Rounded.CameraAlt,
-                                            bg = MaterialTheme.colorScheme.secondaryContainer,
-                                            fg = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            onClick = {
-                                                activeInlineTray = 0
-                                                showInAppMediaPicker = true
+                                    } else {
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(trackedTrayHeightDp),
+                                            shape = RoundedCornerShape(24.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 16.dp, vertical = 20.dp),
+                                                verticalArrangement = Arrangement.SpaceEvenly
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceEvenly
+                                                ) {
+                                                    InlineTrayAction(
+                                                        label = "Emoji",
+                                                        icon = Icons.Outlined.SentimentSatisfied,
+                                                        bg = MaterialTheme.colorScheme.primaryContainer,
+                                                        fg = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        onClick = {
+                                                            keyboardController?.hide()
+                                                            activeInlineTray = 2
+                                                        }
+                                                    )
+                                                    InlineTrayAction(
+                                                        label = "Camera",
+                                                        icon = Icons.Rounded.CameraAlt,
+                                                        bg = MaterialTheme.colorScheme.secondaryContainer,
+                                                        fg = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        onClick = {
+                                                            activeInlineTray = 0
+                                                            showInAppMediaPicker = true
+                                                        }
+                                                    )
+                                                    InlineTrayAction(
+                                                        label = "Gallery",
+                                                        icon = Icons.Rounded.PhotoLibrary,
+                                                        bg = MaterialTheme.colorScheme.tertiaryContainer,
+                                                        fg = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                        onClick = {
+                                                            activeInlineTray = 0
+                                                            showInAppMediaPicker = true
+                                                        }
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceEvenly
+                                                ) {
+                                                    InlineTrayAction(
+                                                        label = "Files",
+                                                        icon = Icons.Rounded.Description,
+                                                        bg = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                        fg = MaterialTheme.colorScheme.onSurface,
+                                                        onClick = {
+                                                            activeInlineTray = 0
+                                                            documentPicker.launch(arrayOf("*/*"))
+                                                        }
+                                                    )
+                                                    InlineTrayAction(
+                                                        label = "Poll",
+                                                        icon = Icons.Rounded.Poll,
+                                                        bg = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                        fg = MaterialTheme.colorScheme.onSurface,
+                                                        onClick = {
+                                                            activeInlineTray = 0
+                                                            showPollDialog = true
+                                                        }
+                                                    )
+                                                    InlineTrayAction(
+                                                        label = "Picker",
+                                                        icon = Icons.Outlined.Image,
+                                                        bg = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                        fg = MaterialTheme.colorScheme.onSurface,
+                                                        onClick = {
+                                                            activeInlineTray = 0
+                                                            visualMediaPicker.launch(
+                                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                                            )
+                                                        }
+                                                    )
+                                                }
                                             }
-                                        )
-                                        InlineTrayAction(
-                                            label = "Files",
-                                            icon = Icons.Rounded.Description,
-                                            bg = MaterialTheme.colorScheme.tertiaryContainer,
-                                            fg = MaterialTheme.colorScheme.onTertiaryContainer,
-                                            onClick = {
-                                                activeInlineTray = 0
-                                                documentPicker.launch(arrayOf("*/*"))
-                                            }
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceEvenly
-                                    ) {
-                                        InlineTrayAction(
-                                            label = "Poll",
-                                            icon = Icons.Rounded.Poll,
-                                            bg = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                            fg = MaterialTheme.colorScheme.onSurface,
-                                            onClick = {
-                                                activeInlineTray = 0
-                                                showPollDialog = true
-                                            }
-                                        )
-                                        InlineTrayAction(
-                                            label = "Picker",
-                                            icon = Icons.Outlined.Image,
-                                            bg = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                            fg = MaterialTheme.colorScheme.onSurface,
-                                            onClick = {
-                                                activeInlineTray = 0
-                                                visualMediaPicker.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                                )
-                                            }
-                                        )
+                                        }
                                     }
                                 }
                             }
-                        } else if (activeInlineTray == 2) {
-                            Spacer(Modifier.height(10.dp))
-                            InlineEmojiTray(
-                                onPickEmoji = { emoji -> draftText += emoji },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(256.dp)
-                            )
                         }
                         }
                     }

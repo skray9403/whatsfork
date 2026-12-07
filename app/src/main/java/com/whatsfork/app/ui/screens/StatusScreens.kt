@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -144,24 +145,12 @@ fun StatusRoot(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (isLoadingChannels) {
-                        Box(
-                            modifier = Modifier.padding(end = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp
-                            )
-                        }
-                    } else {
-                        IconButton(onClick = onRefreshChannels) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Refresh channels",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                    IconButton(onClick = onCreateStatus) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "New status update",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -173,7 +162,7 @@ fun StatusRoot(
         ) {
             item(key = "status_section_header") {
                 Text(
-                    text = "STATUS",
+                    text = "Status",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.SemiBold,
@@ -181,7 +170,12 @@ fun StatusRoot(
                 )
             }
 
-            if (statuses.isEmpty()) {
+            val visibleStatuses = statuses.filterNot { st ->
+                st.authorJid.equals("status@broadcast", ignoreCase = true) ||
+                    st.authorName.equals("status@broadcast", ignoreCase = true) ||
+                    st.previewText.contains("Waiting for encrypted message", ignoreCase = true)
+            }
+            if (visibleStatuses.isEmpty()) {
                 item(key = "empty_status") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -239,8 +233,8 @@ fun StatusRoot(
                 }
             } else {
                 item(key = "status_segmented_list") {
-                    val bundledGroups = remember(statuses) {
-                        statuses
+                    val bundledGroups = remember(visibleStatuses) {
+                        visibleStatuses
                             .groupBy { st ->
                                 when {
                                     st.isMine -> "me"
@@ -375,7 +369,7 @@ fun StatusRoot(
             // CHANNELS SECTION (true M3E segmented card stack with per-channel avatar palette)
             item(key = "channels_section_header") {
                 Text(
-                    text = "CHANNELS",
+                    text = "Channels",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.SemiBold,

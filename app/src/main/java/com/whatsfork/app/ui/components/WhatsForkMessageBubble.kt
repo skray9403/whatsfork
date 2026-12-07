@@ -143,16 +143,19 @@ fun WhatsForkMessageBubble(
         bottomEnd = if (message.fromMe && isClusteredBottom) WhatsForkRadii.BubbleInner else WhatsForkRadii.BubbleOuter
     )
 
-    // Latest outgoing cluster uses rich `primary` (like 1000126107.png); earlier outgoing uses soft `primaryContainer`
+    // Consistent outgoing bubble colors: document/media attachments always share primaryContainer
+    // so PDFs never randomly flip dark vs light in the same conversation.
+    val isDocumentOrMediaAttachment = !message.mediaType.isNullOrBlank() || !message.fileName.isNullOrBlank()
+    val useRichPrimary = message.fromMe && isLatestOutgoing && !isDocumentOrMediaAttachment
     val containerColor = when {
         message.isUndecryptable -> MaterialTheme.colorScheme.surfaceContainer
-        message.fromMe && isLatestOutgoing -> MaterialTheme.colorScheme.primary
+        useRichPrimary -> MaterialTheme.colorScheme.primary
         message.fromMe -> MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val contentColor = when {
         message.isUndecryptable -> MaterialTheme.colorScheme.onSurfaceVariant
-        message.fromMe && isLatestOutgoing -> MaterialTheme.colorScheme.onPrimary
+        useRichPrimary -> MaterialTheme.colorScheme.onPrimary
         message.fromMe -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }

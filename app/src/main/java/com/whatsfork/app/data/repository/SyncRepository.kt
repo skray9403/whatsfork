@@ -1063,7 +1063,11 @@ class SyncRepository(
      * and removes `status@broadcast` from the Chats list.
      */
     suspend fun migrateBroadcastStatusesFromRoom(): Int = withContext(Dispatchers.IO) {
-        val statusMsgs = db.messageDao().getMessagesForChatOnce("status@broadcast")
+        val statusMsgs = db.messageDao().getMessagesForChatOnce("status@broadcast").filter { m ->
+            !m.isUndecryptable &&
+                !m.senderJid.equals("status@broadcast", ignoreCase = true) &&
+                !m.body.contains("Waiting for encrypted message", ignoreCase = true)
+        }
         if (statusMsgs.isNotEmpty()) {
             val entities = statusMsgs.map { m ->
                 StatusEntity(
@@ -1501,7 +1505,13 @@ class SyncRepository(
                 db.chatDao().upsertChats(listOf(existing.copy(displayName = bestName, phoneNumber = bestPhone)))
                 resolvedCount++
             }
-            if (contactMatch.isNullOrBlank() && (existing.jid.endsWith("@lid") || existing.displayName.startsWith("WhatsApp User", ignoreCase = true))) {
+            if (contactMatch.isNullOrBlank() && (
+                    existing.jid.endsWith("@lid") ||
+                    existing.displayName.startsWith("WhatsApp User", ignoreCase = true) ||
+                    ContactPhoneFormatter.isUnformattedNumericName(existing.displayName) ||
+                    existing.displayName.startsWith("+")
+                )
+            ) {
                 stillUnresolved.add(existing)
             }
         }

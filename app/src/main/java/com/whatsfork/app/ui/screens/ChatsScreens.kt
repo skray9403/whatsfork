@@ -10,6 +10,16 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.AnimatedVisibility
+import com.whatsfork.app.ui.theme.GoogleMessagesMotion
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedContent
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -136,13 +146,36 @@ fun ChatsRoot(
     onArchiveChats: (Set<String>) -> Unit = {},
     onDeleteChats: (Set<String>) -> Unit = {},
     prefs: UserPreferences = UserPreferences(),
+    contacts: List<WaContact> = emptyList(),
     avatarPaths: Map<String, String> = emptyMap(),
     onRequestAvatar: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val inlineSearchFocusRequester = remember { FocusRequester() }
     var selectedJids by remember { mutableStateOf<Set<String>>(emptySet()) }
     val inSelectionMode = selectedJids.isNotEmpty()
+    var isInlineSearchOpen by remember { mutableStateOf(false) }
+    var inlineSearchQuery by remember { mutableStateOf("") }
+    var searchFilterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Unread, 2=Groups
+
+    BackHandler(enabled = isInlineSearchOpen) {
+        isInlineSearchOpen = false
+        inlineSearchQuery = ""
+        searchFilterTab = 0
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(isInlineSearchOpen) {
+        if (isInlineSearchOpen) {
+            kotlinx.coroutines.delay(90)
+            runCatching { inlineSearchFocusRequester.requestFocus() }
+            keyboardController?.show()
+        } else {
+            keyboardController?.hide()
+        }
+    }
     val semantics = LocalWhatsForkSemantics.current
     val scope = rememberCoroutineScope()
 
@@ -228,87 +261,182 @@ fun ChatsRoot(
                         )
                     }
                 } else {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(CircleShape)
-                            .clickable(onClick = onDiagnosticsClick)
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "WhatsFork",
-                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp),
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (connectionState != ConnectionState.CONNECTED) {
-                            Spacer(Modifier.width(8.dp))
-                            val statusTint = if (connectionState == ConnectionState.RECONNECTING) {
-                                semantics.statusReconnecting
+                    AnimatedContent(
+                        targetState = isInlineSearchOpen,
+                        modifier = Modifier.fillMaxWidth(),
+                        transitionSpec = {
+                            if (targetState) {
+                                (expandHorizontally(
+                                    expandFrom = Alignment.End,
+                                    animationSpec = GoogleMessagesMotion.enterSpec(280)
+                                ) + fadeIn(GoogleMessagesMotion.fadeEnterSpec(200))) togetherWith
+                                    fadeOut(GoogleMessagesMotion.fadeExitSpec(120))
                             } else {
-                                semantics.statusOffline
+                                fadeIn(GoogleMessagesMotion.fadeEnterSpec(180)) togetherWith
+                                    (shrinkHorizontally(
+                                        shrinkTowards = Alignment.End,
+                                        animationSpec = GoogleMessagesMotion.exitSpec(220)
+                                    ) + fadeOut(GoogleMessagesMotion.fadeExitSpec(140)))
                             }
+                        },
+                        label = "homeHeaderSearchMorph"
+                    ) { searchExpanded ->
+                        if (searchExpanded) {
                             Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
                                 shape = CircleShape,
-                                color = statusTint.copy(alpha = 0.16f)
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
                             ) {
-                                Text(
-                                    text = if (connectionState == ConnectionState.RECONNECTING) "Connecting" else "Offline",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = statusTint,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            isInlineSearchOpen = false
+                                            inlineSearchQuery = ""
+                                            searchFilterTab = 0
+                                            keyboardController?.hide()
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Close search",
+                                            tint = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (inlineSearchQuery.isEmpty()) {
+                                            Text(
+                                                text = "Search chats, contacts, or phone",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = inlineSearchQuery,
+                                            onValueChange = { inlineSearchQuery = it },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(inlineSearchFocusRequester)
+                                        )
+                                    }
+                                    if (inlineSearchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { inlineSearchQuery = "" }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Clear",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                        }
-                    }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onDiagnosticsClick)
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "WhatsFork",
+                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp),
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (connectionState != ConnectionState.CONNECTED) {
+                                        Spacer(Modifier.width(8.dp))
+                                        val statusTint = if (connectionState == ConnectionState.RECONNECTING) {
+                                            semantics.statusReconnecting
+                                        } else {
+                                            semantics.statusOffline
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = statusTint.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = if (connectionState == ConnectionState.RECONNECTING) "Connecting" else "Offline",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = statusTint,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
 
-
-
-                    val ownAvatarPath = avatarPaths["me"]
-                    LaunchedEffect(Unit) { onRequestAvatar("me") }
-                    Surface(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .bouncyPress(0.92f)
-                            .semantics { contentDescription = "Settings and profile" },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
-                        onClick = onSettingsClick
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (!ownAvatarPath.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = File(ownAvatarPath),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Person,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                val ownAvatarPath = avatarPaths["me"]
+                                LaunchedEffect(Unit) { onRequestAvatar("me") }
+                                Surface(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .bouncyPress(0.92f)
+                                        .semantics { contentDescription = "Settings and profile" },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                                    onClick = onSettingsClick
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (!ownAvatarPath.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = File(ownAvatarPath),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Person,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Pull-down-to-search nested scroll detector (when at top of chat list)
+            // Pull-down-to-search & new chat with smooth spring snap-back
             val density = LocalDensity.current
-            val pullTriggerPx = with(density) { 76.dp.toPx() }
-            var pullDownPx by remember { mutableFloatStateOf(0f) }
+            val pullTriggerPx = with(density) { 72.dp.toPx() }
+            val pullDownAnim = remember { Animatable(0f) }
             var pullHapticFired by remember { mutableStateOf(false) }
-            val pullToSearchConnection = remember(listState, onSearchClick) {
+            val pullToSearchConnection = remember(listState, isInlineSearchOpen, inSelectionMode) {
                 object : NestedScrollConnection {
                     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                        if (source == NestedScrollSource.UserInput && pullDownPx > 0f && available.y < 0f) {
-                            pullDownPx = (pullDownPx + available.y).coerceAtLeast(0f)
-                            if (pullDownPx < pullTriggerPx) pullHapticFired = false
+                        if (!isInlineSearchOpen && !inSelectionMode &&
+                            source == NestedScrollSource.UserInput &&
+                            pullDownAnim.value > 0f && available.y < 0f
+                        ) {
+                            val next = (pullDownAnim.value + available.y).coerceAtLeast(0f)
+                            scope.launch { pullDownAnim.snapTo(next) }
+                            if (next < pullTriggerPx) pullHapticFired = false
                             return Offset(0f, available.y)
                         }
                         return Offset.Zero
@@ -320,30 +448,33 @@ fun ChatsRoot(
                         source: NestedScrollSource
                     ): Offset {
                         if (
+                            !isInlineSearchOpen && !inSelectionMode &&
                             source == NestedScrollSource.UserInput &&
                             available.y > 0f &&
                             listState.firstVisibleItemIndex == 0 &&
                             listState.firstVisibleItemScrollOffset == 0
                         ) {
-                            val next = (pullDownPx + available.y * 0.55f).coerceIn(0f, pullTriggerPx * 1.45f)
+                            val next = (pullDownAnim.value + available.y * 0.55f).coerceIn(0f, pullTriggerPx * 1.45f)
                             if (next >= pullTriggerPx && !pullHapticFired) {
                                 pullHapticFired = true
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                            pullDownPx = next
+                            scope.launch { pullDownAnim.snapTo(next) }
                             return Offset(0f, available.y)
                         }
                         return Offset.Zero
                     }
 
                     override suspend fun onPreFling(available: Velocity): Velocity {
-                        if (pullDownPx >= pullTriggerPx) {
-                            pullDownPx = 0f
-                            pullHapticFired = false
-                            onSearchClick()
-                        } else if (pullDownPx > 0f) {
-                            pullDownPx = 0f
-                            pullHapticFired = false
+                        val reached = pullDownAnim.value >= pullTriggerPx
+                        pullHapticFired = false
+                        if (reached) {
+                            isInlineSearchOpen = true
+                        }
+                        if (pullDownAnim.value > 0f) {
+                            scope.launch {
+                                pullDownAnim.animateTo(0f, GoogleMessagesMotion.spatialSpring())
+                            }
                         }
                         return Velocity.Zero
                     }
@@ -486,7 +617,93 @@ fun ChatsRoot(
                             }
                         }
                     } else {
-                        items(chats, key = { it.jid }, contentType = { "chat_row" }) { chat ->
+                        val qTrim = inlineSearchQuery.trim()
+                        val digitsOnly = qTrim.filter { it.isDigit() }
+                        val showPhoneDirectRow = isInlineSearchOpen && digitsOnly.length >= 7
+
+                        if (isInlineSearchOpen) {
+                            item(key = "inline_search_filters") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf("All", "Unread", "Groups").forEachIndexed { idx, label ->
+                                        FilterChip(
+                                            selected = searchFilterTab == idx,
+                                            onClick = { searchFilterTab = idx },
+                                            label = { Text(label) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (showPhoneDirectRow) {
+                            item(key = "inline_new_chat_phone") {
+                                val targetJid = "$digitsOnly@s.whatsapp.net"
+                                val formattedNum = ContactPhoneFormatter.formatPhoneNumber(digitsOnly, isLid = false)
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                        .clickable {
+                                            isInlineSearchOpen = false
+                                            inlineSearchQuery = ""
+                                            searchFilterTab = 0
+                                            keyboardController?.hide()
+                                            onChatClick(targetJid)
+                                        },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PersonAdd,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Start new chat with $formattedNum",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            Text(
+                                                text = "Message directly on WhatsApp",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val displayedChats = if (!isInlineSearchOpen) {
+                            chats
+                        } else {
+                            chats.filter { c ->
+                                val matchesFilter = when (searchFilterTab) {
+                                    1 -> c.unreadCount > 0
+                                    2 -> c.isGroup
+                                    else -> true
+                                }
+                                val matchesQuery = qTrim.isEmpty() ||
+                                    c.displayName.contains(qTrim, ignoreCase = true) ||
+                                    c.phoneNumber.contains(qTrim, ignoreCase = true) ||
+                                    c.lastMessagePreview.contains(qTrim, ignoreCase = true) ||
+                                    (digitsOnly.length >= 4 && c.jid.contains(digitsOnly))
+                                matchesFilter && matchesQuery
+                            }
+                        }
+
+                        items(displayedChats, key = { it.jid }, contentType = { "chat_row" }) { chat ->
                             val isSelected = chat.jid in selectedJids
                             ChatRow(
                                 chat = chat,
@@ -497,6 +714,12 @@ fun ChatsRoot(
                                     if (inSelectionMode) {
                                         selectedJids = if (isSelected) selectedJids - chat.jid else selectedJids + chat.jid
                                     } else {
+                                        if (isInlineSearchOpen) {
+                                            isInlineSearchOpen = false
+                                            inlineSearchQuery = ""
+                                            searchFilterTab = 0
+                                            keyboardController?.hide()
+                                        }
                                         onChatClick(chat.jid)
                                     }
                                 },
@@ -512,11 +735,88 @@ fun ChatsRoot(
                                 }
                             )
                         }
+
+                        if (isInlineSearchOpen && searchFilterTab != 2) {
+                            val existingJids = displayedChats.map { it.jid }.toSet()
+                            val matchingContacts = contacts.filter { ct ->
+                                ct.jid !in existingJids && (
+                                    qTrim.isEmpty() ||
+                                        ct.name.contains(qTrim, ignoreCase = true) ||
+                                        ct.phone.contains(qTrim, ignoreCase = true) ||
+                                        (digitsOnly.length >= 4 && ct.phone.filter { it.isDigit() }.contains(digitsOnly))
+                                )
+                            }.take(if (qTrim.isEmpty()) 15 else 30)
+
+                            if (matchingContacts.isNotEmpty()) {
+                                item(key = "inline_contacts_header") {
+                                    Text(
+                                        text = "New chat",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(start = 18.dp, top = 14.dp, bottom = 6.dp)
+                                    )
+                                }
+                                items(matchingContacts, key = { "contact_${it.jid}" }) { ct ->
+                                    val cName = ct.name.ifBlank { ContactPhoneFormatter.formatPhoneNumber(ct.phone.ifBlank { ct.jid }, isLid = false) }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                isInlineSearchOpen = false
+                                                inlineSearchQuery = ""
+                                                searchFilterTab = 0
+                                                keyboardController?.hide()
+                                                onChatClick(ct.jid)
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+                                        val (bg, fg) = googleMessagesAvatarColors(ct.jid, isDark)
+                                        Surface(
+                                            modifier = Modifier.size(44.dp),
+                                            shape = CircleShape,
+                                            color = bg
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = cName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = fg
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = cName,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (ct.phone.isNotBlank()) {
+                                                Text(
+                                                    text = ContactPhoneFormatter.formatPhoneNumber(ct.phone, isLid = false),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     }
 
                     // Pull-down search indicator pill
-                    val pullProgress = (pullDownPx / pullTriggerPx).coerceIn(0f, 1f)
+                    val pullProgress = (pullDownAnim.value / pullTriggerPx).coerceIn(0f, 1f)
                     if (pullProgress > 0.08f) {
                         Surface(
                             modifier = Modifier
@@ -526,7 +826,7 @@ fun ChatsRoot(
                                     alpha = pullProgress
                                     scaleX = 0.85f + 0.15f * pullProgress
                                     scaleY = 0.85f + 0.15f * pullProgress
-                                    translationY = pullDownPx * 0.28f
+                                    translationY = pullDownAnim.value * 0.28f
                                 },
                             shape = CircleShape,
                             color = if (pullProgress >= 1f) {
@@ -552,7 +852,7 @@ fun ChatsRoot(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = if (pullProgress >= 1f) "Release to search" else "Pull to search",
+                                    text = if (pullProgress >= 1f) "Release to search or chat" else "Pull for search & new chat",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (pullProgress >= 1f) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
