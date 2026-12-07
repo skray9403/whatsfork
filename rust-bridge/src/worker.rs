@@ -1275,13 +1275,16 @@ impl BridgeRuntime {
                     let inner = crate::events::unwrap_message(&msg);
                     let file = std::fs::File::create(&dest)
                         .with_context(|| format!("failed to create {dest}"))?;
+                    let mut fallback_thumb: Option<&[u8]> = None;
                     let dl_res = if let Some(img) = inner.image_message.as_option() {
+                        fallback_thumb = img.jpeg_thumbnail.as_deref().filter(|b| !b.is_empty());
                         client
                             .download_to_writer(img, file, Default::default())
                             .await
                             .map(|_| ())
                             .map_err(anyhow::Error::from)
                     } else if let Some(vid) = inner.video_message.as_option() {
+                        fallback_thumb = vid.jpeg_thumbnail.as_deref().filter(|b| !b.is_empty());
                         client
                             .download_to_writer(vid, file, Default::default())
                             .await
@@ -1309,8 +1312,13 @@ impl BridgeRuntime {
                         Err(anyhow!("message contains no downloadable media"))
                     };
                     if let Err(err) = dl_res {
-                        let _ = std::fs::remove_file(&dest);
-                        return Err(err);
+                        if let Some(thumb_bytes) = fallback_thumb {
+                            std::fs::write(&dest, thumb_bytes)
+                                .with_context(|| format!("failed writing fallback thumbnail to {dest}"))?;
+                        } else {
+                            let _ = std::fs::remove_file(&dest);
+                            return Err(err);
+                        }
                     }
                     Ok(serde_json::to_vec(&json!({ "ok": true, "path": dest }))?)
                 }

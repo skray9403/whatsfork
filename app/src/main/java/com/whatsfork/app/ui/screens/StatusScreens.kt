@@ -70,7 +70,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -510,10 +515,12 @@ fun StatusViewerOverlay(
 ) {
     var progress by remember(status.id) { mutableFloatStateOf(0f) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var isPaused by remember { mutableStateOf(false) }
     var resolvedPath by remember(status.id, imagePath) { mutableStateOf(imagePath) }
     var isLoadingMedia by remember(status.id) { mutableStateOf(false) }
+    var retryTick by remember(status.id) { mutableIntStateOf(0) }
 
-    LaunchedEffect(status.id) {
+    LaunchedEffect(status.id, retryTick) {
         if (resolvedPath.isNullOrBlank() && onEnsureMedia != null) {
             isLoadingMedia = true
             val fetched = onEnsureMedia()
@@ -524,9 +531,9 @@ fun StatusViewerOverlay(
         }
     }
 
-    LaunchedEffect(status.id, confirmDelete, isLoadingMedia) {
-        if (confirmDelete || isLoadingMedia) return@LaunchedEffect
-        val totalMs = 6500L
+    LaunchedEffect(status.id, confirmDelete, isLoadingMedia, isPaused) {
+        if (confirmDelete || isLoadingMedia || isPaused) return@LaunchedEffect
+        val totalMs = 7000L
         val stepMs = 50L
         val startProgress = progress
         var elapsed = (startProgress * totalMs).toLong()
@@ -540,165 +547,230 @@ fun StatusViewerOverlay(
 
     val mediaFile = resolvedPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
     val isVideoFile = mediaFile?.extension?.lowercase(Locale.US) in setOf("mp4", "mkv", "3gp", "webm")
+    val isImmersiveDark = mediaFile != null || isLoadingMedia
+    val bgColor = if (isImmersiveDark) Color(0xFF0E0E10) else MaterialTheme.colorScheme.surface
+    val fgColor = if (isImmersiveDark) Color.White else MaterialTheme.colorScheme.onSurface
+    val subFgColor = if (isImmersiveDark) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.surface
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .pointerInput(status.id) {
+                detectTapGestures(
+                    onPress = {
+                        isPaused = true
+                        tryAwaitRelease()
+                        isPaused = false
+                    }
+                )
+            }
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-            )
-            FloatingPillHeader(
-                title = status.authorName,
-                subtitle = formatShortTimestamp(status.timestampMs),
-                leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-                onLeadingClick = onBack,
-                containerColor = MaterialTheme.colorScheme.surface,
-                trailingContent = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (mediaFile != null && onSaveToGallery != null) {
-                            IconButton(onClick = { onSaveToGallery(mediaFile.absolutePath) }) {
+        when {
+            isLoadingMedia -> {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(color = Color.White)
+                    Text(
+                        text = "Loading status media…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.8f)
+                    )
+                }
+            }
+            mediaFile != null && isVideoFile -> {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color(0xFF1C1C20),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(64.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Download,
-                                    contentDescription = "Save status media",
-                                    tint = MaterialTheme.colorScheme.onSurface
+                                    imageVector = Icons.Rounded.Videocam,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(30.dp)
                                 )
                             }
                         }
-                        if (status.isMine && onDelete != null) {
-                            IconButton(onClick = { confirmDelete = true }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Delete status",
-                                    tint = MaterialTheme.colorScheme.error
-                                )
+                        Text(
+                            text = status.previewText.ifBlank { "Video status" },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                        if (onOpenExternalVideo != null) {
+                            FilledTonalButton(
+                                onClick = { onOpenExternalVideo(mediaFile.absolutePath) },
+                                shape = CircleShape
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Play video")
                             }
                         }
                     }
                 }
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                when {
-                    isLoadingMedia -> {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator()
-                            Text(
-                                text = "Loading status media…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+            }
+            mediaFile != null -> {
+                AsyncImage(
+                    model = mediaFile,
+                    contentDescription = "Status photo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                val cleanCaption = status.previewText
+                    .removePrefix("Photo · ")
+                    .removePrefix("Video · ")
+                    .trim()
+                    .takeIf {
+                        it.isNotBlank() &&
+                            !it.equals("[Photo]", ignoreCase = true) &&
+                            !it.equals("Photo status", ignoreCase = true)
                     }
-                    mediaFile != null && isVideoFile -> {
-                        Surface(
-                            shape = RoundedCornerShape(28.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Surface(
-                                    modifier = Modifier.size(64.dp),
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Videocam,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.size(30.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = status.previewText.ifBlank { "Video status" },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center
+                if (cleanCaption != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
                                 )
-                                if (onOpenExternalVideo != null) {
-                                    FilledTonalButton(
-                                        onClick = { onOpenExternalVideo(mediaFile.absolutePath) },
-                                        shape = CircleShape
-                                    ) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Play video")
-                                    }
-                                }
-                            }
+                            )
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 22.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = cleanCaption,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = status.previewText,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 40.dp)
+                        )
+                    }
+                    if (onEnsureMedia != null) {
+                        FilledTonalButton(
+                            onClick = { retryTick++ },
+                            shape = CircleShape
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry loading media")
                         }
                     }
-                    mediaFile != null -> {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            AsyncImage(
-                                model = mediaFile,
-                                contentDescription = "Status photo",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(24.dp))
-                            )
-                            val cleanCaption = status.previewText
-                                .removePrefix("Photo · ")
-                                .removePrefix("Video · ")
-                                .trim()
-                                .takeIf {
-                                    it.isNotBlank() &&
-                                        !it.equals("[Photo]", ignoreCase = true) &&
-                                        !it.equals("Photo status", ignoreCase = true)
-                                }
-                            if (cleanCaption != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                                ) {
-                                    Text(
-                                        text = cleanCaption,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                                    )
-                                }
-                            }
-                        }
+                }
+            }
+        }
+
+        // Top translucent header overlay
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .background(
+                    if (isImmersiveDark) {
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.68f), Color.Transparent)
+                        )
+                    } else {
+                        Brush.verticalGradient(colors = listOf(bgColor, bgColor))
                     }
-                    else -> {
-                        Surface(
-                            shape = RoundedCornerShape(28.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = status.previewText,
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 40.dp)
-                            )
-                        }
+                )
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            LinearProgressIndicator(
+                progress = { progress },
+                color = if (isImmersiveDark) Color.White else MaterialTheme.colorScheme.primary,
+                trackColor = if (isImmersiveDark) Color.White.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(CircleShape)
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = fgColor
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = status.authorName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = fgColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = formatShortTimestamp(status.timestampMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = subFgColor
+                    )
+                }
+                if (mediaFile != null && onSaveToGallery != null) {
+                    IconButton(onClick = { onSaveToGallery(mediaFile.absolutePath) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Save status media",
+                            tint = fgColor
+                        )
+                    }
+                }
+                if (status.isMine && onDelete != null) {
+                    IconButton(onClick = { confirmDelete = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Delete status",
+                            tint = if (isImmersiveDark) Color(0xFFFF8A80) else MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }

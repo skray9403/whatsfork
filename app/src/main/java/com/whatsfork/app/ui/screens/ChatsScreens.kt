@@ -27,10 +27,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Description
@@ -56,12 +56,10 @@ import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,7 +73,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -129,27 +131,11 @@ fun ChatsRoot(
     onRequestAvatar: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var activeFilter by remember { mutableStateOf("All") }
     val haptic = LocalHapticFeedback.current
     var selectedJids by remember { mutableStateOf<Set<String>>(emptySet()) }
     val inSelectionMode = selectedJids.isNotEmpty()
     val semantics = LocalWhatsForkSemantics.current
     val scope = rememberCoroutineScope()
-
-    val unreadChatCount = remember(chats) { chats.count { it.unreadCount > 0 } }
-    val visibleChats = remember(chats, activeFilter, prefs.favouriteChatJids, prefs.customLists) {
-        when (activeFilter) {
-            "All" -> chats
-            "Unread" -> chats.filter { it.unreadCount > 0 }
-            "Favourites" -> chats.filter { it.jid in prefs.favouriteChatJids }
-            "Groups" -> chats.filter { it.isGroup }
-            "People" -> chats.filter { !it.isGroup }
-            else -> {
-                val jids = prefs.customLists[activeFilter].orEmpty()
-                chats.filter { it.jid in jids }
-            }
-        }
-    }
 
     val isScrolled by remember {
         derivedStateOf {
@@ -405,56 +391,7 @@ fun ChatsRoot(
                         }
                     }
 
-                    // Borderless filled tonal M3E filter pills
-                    item(key = "list_filter_chips") {
-                        val chipLabels = remember(prefs.customLists) {
-                            buildList {
-                                add("All")
-                                add("Unread")
-                                add("Favourites")
-                                add("Groups")
-                                add("People")
-                                addAll(prefs.customLists.keys.sorted())
-                            }
-                        }
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(chipLabels, key = { it }) { label ->
-                                val selected = activeFilter == label
-                                val displayLabel = if (label == "Unread" && unreadChatCount > 0) {
-                                    "Unread $unreadChatCount"
-                                } else {
-                                    label
-                                }
-                                Surface(
-                                    onClick = { activeFilter = label },
-                                    shape = CircleShape,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLow
-                                    },
-                                    modifier = Modifier.bouncyPress(0.95f)
-                                ) {
-                                    Text(
-                                        text = displayLabel,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (visibleChats.isEmpty()) {
+                    if (chats.isEmpty()) {
                         item(key = "empty_chats") {
                             Surface(
                                 modifier = Modifier
@@ -484,16 +421,12 @@ fun ChatsRoot(
                                         }
                                     }
                                     Text(
-                                        text = if (activeFilter == "All") "No conversations yet" else "No $activeFilter chats",
+                                        text = "No conversations yet",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = if (activeFilter == "All") {
-                                            "WhatsApp history syncs automatically in the background, or tap Start chat below."
-                                        } else {
-                                            "Switch back to All to see your other conversations."
-                                        },
+                                        text = "WhatsApp history syncs automatically in the background, or tap Start chat below.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -501,7 +434,7 @@ fun ChatsRoot(
                             }
                         }
                     } else {
-                        items(visibleChats, key = { it.jid }, contentType = { "chat_row" }) { chat ->
+                        items(chats, key = { it.jid }, contentType = { "chat_row" }) { chat ->
                             val isSelected = chat.jid in selectedJids
                             ChatRow(
                                 chat = chat,
@@ -785,6 +718,94 @@ private fun formatRelativeChatTime(timestampMs: Long): String {
 }
 
 @Composable
+private fun ModernM3ESearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(80L)
+        runCatching { focusRequester.requestFocus() }
+        keyboardController?.show()
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .height(52.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    maxLines = 1,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(end = 12.dp).size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun SearchScreen(
     chats: List<ChatEntity>,
     matchedMessages: List<MessageEntity> = emptyList(),
@@ -801,10 +822,14 @@ fun SearchScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
-        FloatingPillHeader(
-            title = "Search",
-            leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onLeadingClick = onBack
+        ModernM3ESearchBar(
+            query = query,
+            onQueryChange = {
+                query = it
+                onQueryChange(it)
+            },
+            placeholder = "Search messages or chats",
+            onBack = onBack
         )
         Surface(
             modifier = Modifier
@@ -817,26 +842,32 @@ fun SearchScreen(
             color = MaterialTheme.colorScheme.surfaceContainerLowest
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = {
-                            query = it
-                            onQueryChange(it)
-                        },
-                        placeholder = { Text("Search messages or contacts") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("All", "Unread", "Groups").forEach { chip ->
-                            FilterChip(
-                                selected = selectedFilter == chip,
-                                onClick = { selectedFilter = chip },
-                                label = { Text(chip) }
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("All", "Unread", "Groups").forEach { chip ->
+                        val selected = selectedFilter == chip
+                        Surface(
+                            onClick = { selectedFilter = chip },
+                            shape = CircleShape,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            modifier = Modifier.bouncyPress(0.95f)
+                        ) {
+                            Text(
+                                text = chip,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                             )
                         }
                     }
@@ -941,28 +972,11 @@ fun ContactPickerScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
-        FloatingPillHeader(
-            title = "Start chat",
-            leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-            onLeadingClick = onBack
-        )
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Search name, chat, or enter phone number") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear")
-                    }
-                }
-            },
-            singleLine = true,
-            shape = CircleShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
+        ModernM3ESearchBar(
+            query = query,
+            onQueryChange = { query = it },
+            placeholder = "Name or phone number",
+            onBack = onBack
         )
         Surface(
             modifier = Modifier

@@ -38,7 +38,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkChatRead
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -216,7 +216,7 @@ fun SettingsRoot(
         SettingsHubEntry(
             title = SettingsSubRoute.STORAGE.title,
             subtitle = "Connection: $connectionLabel · Cache & battery",
-            icon = Icons.Outlined.Storage,
+            icon = Icons.Outlined.Dns,
             onClick = { onOpenSubRoute(SettingsSubRoute.STORAGE) }
         ),
         SettingsHubEntry(
@@ -348,14 +348,14 @@ fun SettingsRoot(
                         Icon(
                             imageVector = Icons.Outlined.Sync,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(Modifier.width(16.dp))
                         Text(
                             text = "Sync device contacts",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Normal,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }

@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.automirrored.rounded.PhoneMissed
@@ -167,9 +171,28 @@ fun WhatsForkMessageBubble(
             )
         }
 
+        val isImage = message.mediaType == "image" || message.mediaType == "sticker"
+        val isVoice = message.mediaType == "voice" || message.mediaType == "audio"
+        val isVideo = message.mediaType == "video"
+        val isVisualMedia = hasMedia && (isImage || isVideo)
+        val localFile = message.mediaPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+
+        val bodyTrimmed = message.body.trim()
+        val isRedundantMediaBody = hasMedia && (
+            bodyTrimmed.isEmpty() ||
+            bodyTrimmed.equals(effectiveLabel, ignoreCase = true) ||
+            bodyTrimmed.equals(message.fileName, ignoreCase = true) ||
+            (bodyTrimmed.startsWith("[") && bodyTrimmed.endsWith("]") && bodyTrimmed.length <= 28)
+        )
+        val showCaptionOrText = !message.isUndecryptable && !isRedundantMediaBody && bodyTrimmed.isNotBlank()
+        val isDocOnly = hasMedia && !isVisualMedia && !isVoice && !showCaptionOrText && message.replyToMsgId == null
+
         Surface(
             modifier = Modifier
-                .widthIn(min = 48.dp, max = 304.dp)
+                .widthIn(
+                    min = if (isVisualMedia) 196.dp else 48.dp,
+                    max = if (isVisualMedia) 276.dp else 304.dp
+                )
                 .heightIn(min = 40.dp)
                 .bouncyPress(0.97f)
                 .combinedClickable(
@@ -190,12 +213,22 @@ fun WhatsForkMessageBubble(
             color = containerColor,
             contentColor = contentColor
         ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Column(
+                modifier = Modifier.padding(
+                    horizontal = if (isVisualMedia || isDocOnly) 0.dp else 16.dp,
+                    vertical = if (isVisualMedia || isDocOnly) 0.dp else 10.dp
+                )
+            ) {
                 if (message.replyToMsgId != null) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 6.dp),
+                            .padding(
+                                start = if (isVisualMedia) 8.dp else 0.dp,
+                                end = if (isVisualMedia) 8.dp else 0.dp,
+                                top = if (isVisualMedia) 8.dp else 0.dp,
+                                bottom = 6.dp
+                            ),
                         shape = RoundedCornerShape(14.dp),
                         color = contentColor.copy(alpha = 0.12f)
                     ) {
@@ -220,40 +253,164 @@ fun WhatsForkMessageBubble(
                 }
 
                 if (hasMedia && effectiveLabel != null) {
-                    val isImage = message.mediaType == "image" || message.mediaType == "sticker"
-                    val isVoice = message.mediaType == "voice" || message.mediaType == "audio"
-                    val isVideo = message.mediaType == "video"
-                    val localFile = message.mediaPath?.let { File(it) }?.takeIf { it.exists() }
+                    val sizeStr = message.fileLength?.takeIf { it > 0L }?.let { formatFileSize(it) }
+                    val isBusy = message.mediaDecryptProgress != null ||
+                        (message.fromMe && message.outboxStatus == OutboxStatus.PENDING)
 
-                    if (isImage && localFile != null) {
-                        AsyncImage(
-                            model = localFile,
-                            contentDescription = effectiveLabel,
-                            contentScale = ContentScale.Crop,
+                    if (isVisualMedia) {
+                        // Frameless Google Photos-style edge-to-edge media canvas (22dp corners, zero outer grey frame)
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 120.dp, max = 240.dp)
-                                .padding(bottom = 6.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                        )
+                                .heightIn(min = 164.dp, max = 320.dp)
+                                .background(
+                                    if (localFile != null) Color.Black.copy(alpha = 0.08f)
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (localFile != null && isImage) {
+                                AsyncImage(
+                                    model = localFile,
+                                    contentDescription = effectiveLabel,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 164.dp, max = 320.dp)
+                                )
+                            } else if (localFile != null && isVideo) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(204.dp)
+                                        .background(Color(0xFF1A1C20)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.size(56.dp),
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.56f)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = "Play video",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
+                                    }
+                                    if (sizeStr != null) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(10.dp),
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.56f)
+                                        ) {
+                                            Text(
+                                                text = "Video · $sizeStr",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                // Sleek frosted 4:3 visual media placeholder (never a document card!)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(176.dp)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.Image,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f),
+                                        modifier = Modifier.size(64.dp)
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                        shadowElevation = 2.dp
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (message.mediaDecryptProgress != null) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    text = "Loading…",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Download,
+                                                    contentDescription = "Download media",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = listOfNotNull(
+                                                        if (isVideo) "Video" else "Photo",
+                                                        sizeStr
+                                                    ).joinToString(" · "),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Bottom-right circular upload/download progress ring over visual media
+                            if (localFile != null && isBusy) {
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(10.dp)
+                                        .size(32.dp),
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.56f)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     } else {
+                        // Single-layer sleek M3E document / voice card (zero double-nested grey boxes!)
                         val ext = (message.fileName ?: effectiveLabel)
                             .substringAfterLast('.', "")
                             .uppercase(Locale.US)
                             .take(4)
-                        val isDoc = !isImage && !isVoice && !isVideo
+                        val isDoc = !isVoice
                         val badgeLabel = when {
                             isDoc && ext.isNotBlank() && ext.length <= 4 -> ext
-                            isImage -> "IMG"
-                            isVideo -> "VID"
                             isVoice -> "AUD"
                             else -> "FILE"
                         }
-                        val sizeStr = message.fileLength?.takeIf { it > 0L }?.let { formatFileSize(it) }
                         val actionStatus = when {
-                            message.mediaDecryptProgress != null -> "Decrypting…"
+                            message.mediaDecryptProgress != null -> "Loading…"
                             message.mediaPath == null -> "Tap to download"
-                            isVoice -> if (isPlayingVoice) "Playing…" else "Tap to play"
+                            isVoice -> if (isPlayingVoice) "Playing…" else "Voice note"
                             else -> "Tap to open"
                         }
                         val metaLine = listOfNotNull(
@@ -262,111 +419,102 @@ fun WhatsForkMessageBubble(
                             actionStatus
                         ).joinToString(" · ")
 
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            color = contentColor.copy(alpha = 0.10f)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = if (isDocOnly) 14.dp else 0.dp,
+                                    vertical = if (isDocOnly) 12.dp else 2.dp
+                                ),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                modifier = Modifier.size(40.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = contentColor.copy(alpha = 0.14f)
                             ) {
-                                Surface(
-                                    modifier = Modifier.size(42.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = contentColor.copy(alpha = 0.16f)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        when {
-                                            message.mediaDecryptProgress != null -> {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(20.dp),
-                                                    strokeWidth = 2.5.dp,
-                                                    color = contentColor
-                                                )
-                                            }
-                                            isVoice && message.mediaPath != null -> {
-                                                Icon(
-                                                    imageVector = if (isPlayingVoice) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                    contentDescription = if (isPlayingVoice) "Pause voice note" else "Play voice note",
-                                                    modifier = Modifier.size(24.dp),
-                                                    tint = contentColor
-                                                )
-                                            }
-                                            isDoc && badgeLabel.length <= 4 -> {
-                                                Text(
-                                                    text = badgeLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = contentColor
-                                                )
-                                            }
-                                            isVideo -> {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Videocam,
-                                                    contentDescription = "Video attachment",
-                                                    modifier = Modifier.size(22.dp),
-                                                    tint = contentColor
-                                                )
-                                            }
-                                            else -> {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Description,
-                                                    contentDescription = "Attachment",
-                                                    modifier = Modifier.size(22.dp),
-                                                    tint = contentColor
-                                                )
-                                            }
+                                Box(contentAlignment = Alignment.Center) {
+                                    when {
+                                        message.mediaDecryptProgress != null -> {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = contentColor
+                                            )
+                                        }
+                                        isVoice && message.mediaPath != null -> {
+                                            Icon(
+                                                imageVector = if (isPlayingVoice) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = if (isPlayingVoice) "Pause voice note" else "Play voice note",
+                                                modifier = Modifier.size(22.dp),
+                                                tint = contentColor
+                                            )
+                                        }
+                                        isDoc && badgeLabel.length <= 4 -> {
+                                            Text(
+                                                text = badgeLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = contentColor
+                                            )
+                                        }
+                                        else -> {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Description,
+                                                contentDescription = "Attachment",
+                                                modifier = Modifier.size(20.dp),
+                                                tint = contentColor
+                                            )
                                         }
                                     }
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = message.fileName?.takeIf { it.isNotBlank() } ?: effectiveLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = contentColor,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = metaLine,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = contentColor.copy(alpha = 0.76f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = message.fileName?.takeIf { it.isNotBlank() } ?: effectiveLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = contentColor,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = metaLine,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = contentColor.copy(alpha = 0.76f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            if (message.mediaPath == null && message.mediaDecryptProgress == null) {
+                                Surface(
+                                    modifier = Modifier.size(32.dp),
+                                    shape = CircleShape,
+                                    color = contentColor.copy(alpha = 0.10f)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Download,
+                                            contentDescription = "Download",
+                                            modifier = Modifier.size(17.dp),
+                                            tint = contentColor
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.width(8.dp))
-                                if (message.mediaPath == null && message.mediaDecryptProgress == null) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Download,
-                                        contentDescription = "Download",
-                                        modifier = Modifier.size(20.dp),
-                                        tint = contentColor.copy(alpha = 0.85f)
-                                    )
-                                } else if (isVoice) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.GraphicEq,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                        tint = contentColor
-                                    )
-                                }
+                            } else if (isVoice) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = contentColor
+                                )
                             }
                         }
                     }
                 }
-
-                val bodyTrimmed = message.body.trim()
-                val isRedundantMediaBody = hasMedia && (
-                    bodyTrimmed.isEmpty() ||
-                    bodyTrimmed.equals(effectiveLabel, ignoreCase = true) ||
-                    bodyTrimmed.equals(message.fileName, ignoreCase = true) ||
-                    (bodyTrimmed.startsWith("[") && bodyTrimmed.endsWith("]") && bodyTrimmed.length <= 28)
-                )
 
                 if (message.isUndecryptable) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -382,10 +530,7 @@ fun WhatsForkMessageBubble(
                             fontStyle = FontStyle.Italic
                         )
                     }
-                } else if (!isRedundantMediaBody && bodyTrimmed.isNotBlank()) {
-                    if (hasMedia) {
-                        Spacer(Modifier.height(6.dp))
-                    }
+                } else if (showCaptionOrText) {
                     val linkColor = if (message.fromMe && isLatestOutgoing) {
                         contentColor
                     } else {
@@ -396,7 +541,11 @@ fun WhatsForkMessageBubble(
                     }
                     Text(
                         text = formattedBody,
-                        style = MaterialTheme.typography.bodyLarge.copy(color = contentColor)
+                        style = MaterialTheme.typography.bodyLarge.copy(color = contentColor),
+                        modifier = Modifier.padding(
+                            horizontal = if (isVisualMedia) 14.dp else 0.dp,
+                            vertical = if (isVisualMedia) 9.dp else 0.dp
+                        )
                     )
                 }
 
@@ -404,7 +553,12 @@ fun WhatsForkMessageBubble(
                     Row(
                         modifier = Modifier
                             .align(Alignment.End)
-                            .padding(top = 2.dp),
+                            .padding(
+                                start = if (isVisualMedia || isDocOnly) 12.dp else 0.dp,
+                                end = if (isVisualMedia || isDocOnly) 12.dp else 0.dp,
+                                top = 2.dp,
+                                bottom = if (isVisualMedia || isDocOnly) 6.dp else 0.dp
+                            ),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

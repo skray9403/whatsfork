@@ -479,9 +479,9 @@ class RustWaBridgeClient : WaBridge {
                     previewText = payload.optString("previewText"),
                     timestampMs = payload.optLong("ts").takeIf { it > 0L } ?: payload.optLong("timestampMs"),
                     isMine = payload.optBoolean("isMine"),
-                    rawProtoBase64 = payload.optString("rawProtoBase64").takeIf { it.isNotBlank() },
-                    mediaType = payload.optString("mediaType").takeIf { it.isNotBlank() },
-                    mimeType = payload.optString("mimeType").takeIf { it.isNotBlank() }
+                    rawProtoBase64 = payload.optNullableString("rawProtoBase64"),
+                    mediaType = payload.optNullableString("mediaType"),
+                    mimeType = payload.optNullableString("mimeType")
                 )
                 "TYPING" -> WaEvent.TypingUpdate(
                     chatJid = payload.optString("chatJid"),

@@ -98,7 +98,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -146,6 +150,7 @@ import com.whatsfork.app.media.VoiceNoteRecorder
 import com.whatsfork.app.ui.components.CascadingMessageContextMenu
 import com.whatsfork.app.ui.components.bouncyPress
 import com.whatsfork.app.ui.components.FloatingPillHeader
+import com.whatsfork.app.ui.components.InAppMediaPickerSheet
 import com.whatsfork.app.ui.components.WhatsForkMessageBubble
 import com.whatsfork.app.ui.components.formatBubbleTime
 import com.whatsfork.app.ui.theme.LocalWhatsForkSemantics
@@ -166,6 +171,8 @@ fun ChatDetailScreen(
     onSendMessage: (String, MessageEntity?) -> Unit,
     onEditMessage: (String, String) -> Unit,
     onSendMedia: (Uri, String) -> Unit,
+    onSendMediaWithCaption: (Uri, String, String, Boolean) -> Unit = { uri, kind, _, _ -> onSendMedia(uri, kind) },
+    onAutoDownloadMedia: (MessageEntity) -> Unit = {},
     onSendVoiceNote: (File, Int, String) -> Unit,
     onSendPoll: (String, List<String>, Boolean) -> Unit = { _, _, _ -> },
     onRetryFailed: (MessageEntity) -> Unit,
@@ -188,6 +195,8 @@ fun ChatDetailScreen(
     typingState: String? = null,
     presence: PresenceInfo? = null,
     showBackPill: Boolean = true,
+    composerPillModifier: Modifier = Modifier,
+    composerFabModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
     LaunchedEffect(chat?.jid) { onRequestAvatar() }
@@ -197,7 +206,12 @@ fun ChatDetailScreen(
     var selectedContextMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var failedSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showAttachSheet by remember { mutableStateOf(false) }
+    var showInAppMediaPicker by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
+    val composerFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val sharedRevealScope = rememberCoroutineScope()
+    val timestampRevealOffset = remember { Animatable(0f) }
     var votingPollMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var infoSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -339,7 +353,10 @@ fun ChatDetailScreen(
                         }
                         DropdownMenu(
                             expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false }
+                            onDismissRequest = { showOverflowMenu = false },
+                            shape = RoundedCornerShape(24.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shadowElevation = 6.dp
                         ) {
                             DropdownMenuItem(
                                 text = { Text("Media, docs & links") },
@@ -393,13 +410,16 @@ fun ChatDetailScreen(
                                 .background(Color.Black.copy(alpha = if (darkWall) 0.42f else 0.16f))
                         )
                     }
-                    Column(modifier = Modifier.fillMaxSize()) {
+                    val sheetSurfaceColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                    val hasWallpaper = !wallpaperUri.isNullOrBlank()
+                    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+                    Box(modifier = Modifier.fillMaxSize()) {
                     if (messages.isEmpty()) {
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp),
+                                .fillMaxSize()
+                                .padding(start = 24.dp, end = 24.dp, bottom = 96.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(
@@ -430,20 +450,28 @@ fun ChatDetailScreen(
                             }
                         }
                     } else {
-                        // observeMessagesForChat() already emits messages newest-first (ORDER BY timestampMs DESC),
-                        // matching LazyColumn(reverseLayout = true) where index 0 is anchored at the bottom.
                         val newestFirst = remember(messages) { messages.sortedByDescending { it.timestampMs } }
                         val latestOutgoingIdx = remember(newestFirst) {
                             newestFirst.indexOfFirst { it.fromMe && !it.isUnsupportedCall }
                         }
                         LazyColumn(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
+                            modifier = Modifier.fillMaxSize(),
                             reverseLayout = true,
-                            contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp)
+                            contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp)
                         ) {
                             itemsIndexed(newestFirst, key = { _, m -> m.clientMsgId }) { index, msg ->
+                                // Auto-download visible incoming photos so chats feel like Google Photos
+                                LaunchedEffect(msg.clientMsgId, msg.mediaPath, msg.mediaDecryptProgress) {
+                                    if (
+                                        (msg.mediaType == "image" || msg.mediaType == "sticker") &&
+                                        msg.mediaPath == null &&
+                                        msg.mediaDecryptProgress == null &&
+                                        !msg.rawProtoBase64.isNullOrBlank()
+                                    ) {
+                                        onAutoDownloadMedia(msg)
+                                    }
+                                }
+
                                 val newer = newestFirst.getOrNull(index - 1)
                                 val older = newestFirst.getOrNull(index + 1)
                                 val clusteredBottom = newer != null &&
@@ -504,6 +532,7 @@ fun ChatDetailScreen(
                                     val density = LocalDensity.current
                                     val maxDragPx = with(density) { 72.dp.toPx() }
                                     val triggerPx = with(density) { 52.dp.toPx() }
+                                    val maxRevealPx = with(density) { 74.dp.toPx() }
                                     val swipeOffset = remember(msg.clientMsgId) { Animatable(0f) }
                                     var triggeredHaptic by remember(msg.clientMsgId) { mutableStateOf(false) }
 
@@ -515,22 +544,29 @@ fun ChatDetailScreen(
                                                     onDragEnd = {
                                                         val shouldReply = swipeOffset.value >= triggerPx
                                                         triggeredHaptic = false
-                                                        swipeScope.launch {
-                                                            swipeOffset.animateTo(0f)
-                                                        }
+                                                        swipeScope.launch { swipeOffset.animateTo(0f) }
+                                                        sharedRevealScope.launch { timestampRevealOffset.animateTo(0f) }
                                                         if (shouldReply && !msg.isDeleted) {
                                                             editingMsg = null
                                                             replyingToMsg = msg
+                                                            runCatching { composerFocusRequester.requestFocus() }
+                                                            keyboardController?.show()
                                                         }
                                                     },
                                                     onDragCancel = {
                                                         triggeredHaptic = false
-                                                        swipeScope.launch {
-                                                            swipeOffset.animateTo(0f)
-                                                        }
+                                                        swipeScope.launch { swipeOffset.animateTo(0f) }
+                                                        sharedRevealScope.launch { timestampRevealOffset.animateTo(0f) }
                                                     },
                                                     onHorizontalDrag = { _, dragAmount ->
-                                                        if (!msg.isDeleted) {
+                                                        if (dragAmount < 0f && swipeOffset.value <= 1f || timestampRevealOffset.value < -1f) {
+                                                            // Swipe-left reveals per-message timestamps across all visible rows
+                                                            val nextReveal = (timestampRevealOffset.value + dragAmount).coerceIn(-maxRevealPx, 0f)
+                                                            sharedRevealScope.launch {
+                                                                timestampRevealOffset.snapTo(nextReveal)
+                                                            }
+                                                        } else if (!msg.isDeleted) {
+                                                            // Swipe-right to reply
                                                             val next = (swipeOffset.value + dragAmount).coerceIn(0f, maxDragPx)
                                                             if (next >= triggerPx && !triggeredHaptic) {
                                                                 triggeredHaptic = true
@@ -569,10 +605,41 @@ fun ChatDetailScreen(
                                                 }
                                             }
                                         }
+
+                                        // Swipe-left revealed timestamp on right edge (matches 1000128047.mp4)
+                                        val revealFraction = (-timestampRevealOffset.value / maxRevealPx).coerceIn(0f, 1f)
+                                        if (revealFraction > 0.05f) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterEnd)
+                                                    .padding(end = 12.dp)
+                                                    .graphicsLayer {
+                                                        alpha = revealFraction
+                                                        translationX = (1f - revealFraction) * 24f
+                                                    },
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text(
+                                                    text = formatBubbleTime(msg.timestampMs),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Lock,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                            }
+                                        }
+
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .graphicsLayer { translationX = swipeOffset.value }
+                                                .graphicsLayer {
+                                                    translationX = swipeOffset.value + timestampRevealOffset.value
+                                                }
                                         ) {
                                             WhatsForkMessageBubble(
                                                 message = msg,
@@ -610,269 +677,337 @@ fun ChatDetailScreen(
                         }
                     }
 
-                    // 1:1 2026 M3 Expressive Integrated Composer (matches 1000126105.png & 1000126107.png)
-                    Row(
+                    // Floating Composer with Content-Aware Feathered Gradient Vignette (zero hard clip line)
+                    val vignetteBase = if (hasWallpaper) {
+                        if (isDarkSurface) Color(0xFF0E0E10) else Color(0xFFF6F6F2)
+                    } else {
+                        sheetSurfaceColor
+                    }
+                    Box(
                         modifier = Modifier
+                            .align(Alignment.BottomCenter)
                             .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.32f to vignetteBase.copy(alpha = if (hasWallpaper) 0.48f else 0.72f),
+                                        0.72f to vignetteBase.copy(alpha = if (hasWallpaper) 0.78f else 0.94f),
+                                        1.0f to vignetteBase.copy(alpha = if (hasWallpaper) 0.88f else 1.0f)
+                                    )
+                                )
+                            )
                             .navigationBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.Bottom
+                            .padding(start = 12.dp, end = 12.dp, top = 22.dp, bottom = 10.dp)
                     ) {
-                        if (isRecording) {
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 52.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.errorContainer
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            if (isRecording) {
+                                Surface(
+                                    modifier = composerPillModifier
+                                        .weight(1f)
+                                        .heightIn(min = 52.dp),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    shadowElevation = 3.dp
                                 ) {
-                                    IconButton(
-                                        onClick = {
-                                            recorder.stopAndDiscard()
-                                            isRecording = false
-                                        }
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Discard voice note",
-                                            tint = MaterialTheme.colorScheme.onErrorContainer
+                                        IconButton(
+                                            onClick = {
+                                                recorder.stopAndDiscard()
+                                                isRecording = false
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Discard voice note",
+                                                tint = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Recording  %d:%02d".format(recordingSeconds / 60, recordingSeconds % 60),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "Recording  %d:%02d".format(recordingSeconds / 60, recordingSeconds % 60),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.weight(1f)
-                                    )
                                 }
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Surface(
-                                modifier = Modifier.size(52.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                onClick = {
-                                    val rec = recorder.stop()
-                                    isRecording = false
-                                    if (rec != null) {
-                                        onSendVoiceNote(rec.file, rec.durationSec, rec.mimeType)
-                                    }
-                                }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = "Send voice note",
-                                        tint = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                }
-                            }
-                        } else {
-                            // Unified expanding tonal pill (seamlessly embeds reply/edit card like 1000126107.png)
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .animateContentSize(
-                                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
-                                    ),
-                                shape = RoundedCornerShape(28.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    val activeBannerTitle = when {
-                                        editingMsg != null -> "Edit message"
-                                        replyingToMsg != null -> if (replyingToMsg?.fromMe == true) {
-                                            "You"
-                                        } else {
-                                            replyingToMsg?.senderName ?: "Reply"
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    modifier = composerFabModifier.size(52.dp),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shadowElevation = 3.dp,
+                                    onClick = {
+                                        val rec = recorder.stop()
+                                        isRecording = false
+                                        if (rec != null) {
+                                            onSendVoiceNote(rec.file, rec.durationSec, rec.mimeType)
                                         }
-                                        else -> null
                                     }
-                                    val activeBannerBody = editingMsg?.body ?: replyingToMsg?.body
-                                    if (activeBannerTitle != null) {
-                                        Surface(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 8.dp, end = 8.dp, top = 8.dp),
-                                            shape = RoundedCornerShape(20.dp),
-                                            color = MaterialTheme.colorScheme.surfaceContainerLowest
-                                        ) {
-                                            Row(
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = "Send voice note",
+                                            tint = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
+                            } else {
+                                // Unified expanding floating pill (seamlessly embeds reply/edit card + photo thumbnail)
+                                Surface(
+                                    modifier = composerPillModifier
+                                        .weight(1f)
+                                        .animateContentSize(
+                                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                                        ),
+                                    shape = RoundedCornerShape(28.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shadowElevation = 3.dp
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        val activeBannerTitle = when {
+                                            editingMsg != null -> "Edit message"
+                                            replyingToMsg != null -> if (replyingToMsg?.fromMe == true) {
+                                                "You"
+                                            } else {
+                                                replyingToMsg?.senderName ?: "Reply"
+                                            }
+                                            else -> null
+                                        }
+                                        val activeBannerBody = editingMsg?.body ?: replyingToMsg?.let { r ->
+                                            when {
+                                                r.mediaType == "image" -> r.body.takeIf { it.isNotBlank() && it != "[Photo]" } ?: "Image"
+                                                r.mediaType == "video" -> r.body.takeIf { it.isNotBlank() && it != "[Video]" } ?: "Video"
+                                                else -> r.body
+                                            }
+                                        }
+                                        val replyThumbFile = replyingToMsg?.takeIf {
+                                            it.mediaType == "image" || it.mediaType == "sticker"
+                                        }?.mediaPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+
+                                        if (activeBannerTitle != null) {
+                                            Surface(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
+                                                    .padding(start = 8.dp, end = 8.dp, top = 8.dp),
+                                                shape = RoundedCornerShape(20.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLowest
                                             ) {
-                                                Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(
+                                                            start = if (replyThumbFile != null) 8.dp else 14.dp,
+                                                            end = 6.dp,
+                                                            top = 8.dp,
+                                                            bottom = 8.dp
+                                                        ),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    if (replyThumbFile != null) {
+                                                        AsyncImage(
+                                                            model = replyThumbFile,
+                                                            contentDescription = null,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier
+                                                                .size(40.dp)
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                        )
+                                                        Spacer(Modifier.width(10.dp))
+                                                    }
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = activeBannerTitle,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        Text(
+                                                            text = activeBannerBody.orEmpty(),
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = {
+                                                            replyingToMsg = null
+                                                            if (editingMsg != null) {
+                                                                editingMsg = null
+                                                                draftText = ""
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Close,
+                                                            contentDescription = "Cancel",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 52.dp)
+                                                .padding(horizontal = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            IconButton(onClick = { showAttachSheet = true }) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.AddCircleOutline,
+                                                    contentDescription = "Add attachment or poll",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(vertical = 12.dp),
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                if (draftText.isEmpty()) {
                                                     Text(
-                                                        text = activeBannerTitle,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = FontWeight.Medium,
-                                                        color = MaterialTheme.colorScheme.onSurface
+                                                        text = "Message",
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
-                                                    Text(
-                                                        text = activeBannerBody.orEmpty(),
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                }
+                                                BasicTextField(
+                                                    value = draftText,
+                                                    onValueChange = { draftText = it },
+                                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    ),
+                                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                    maxLines = 5,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .focusRequester(composerFocusRequester)
+                                                )
+                                            }
+                                            if (draftText.isEmpty()) {
+                                                IconButton(onClick = { showPollDialog = true }) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Poll,
+                                                        contentDescription = "Create poll",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                                 IconButton(
-                                                    onClick = {
-                                                        replyingToMsg = null
-                                                        if (editingMsg != null) {
-                                                            editingMsg = null
-                                                            draftText = ""
-                                                        }
-                                                    }
+                                                    onClick = { showInAppMediaPicker = true }
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Rounded.Close,
-                                                        contentDescription = "Cancel",
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(20.dp)
+                                                        imageVector = Icons.Outlined.Image,
+                                                        contentDescription = "Camera or gallery",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
-                                            }
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 52.dp)
-                                            .padding(horizontal = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        IconButton(onClick = { showAttachSheet = true }) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.AddCircleOutline,
-                                                contentDescription = "Add attachment or poll",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(vertical = 12.dp),
-                                            contentAlignment = Alignment.CenterStart
-                                        ) {
-                                            if (draftText.isEmpty()) {
-                                                Text(
-                                                    text = "Message",
-                                                    style = MaterialTheme.typography.bodyLarge,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            BasicTextField(
-                                                value = draftText,
-                                                onValueChange = { draftText = it },
-                                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                ),
-                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                                maxLines = 5,
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                        }
-                                        if (draftText.isEmpty()) {
-                                            IconButton(onClick = { showPollDialog = true }) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Poll,
-                                                    contentDescription = "Create poll",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = {
-                                                    visualMediaPicker.launch(
-                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                                    )
-                                                }
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Image,
-                                                    contentDescription = "Quick photo or video",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(8.dp))
 
-                            val hasText = draftText.isNotBlank()
-                            val actionBg by animateColorAsState(
-                                targetValue = if (hasText) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                },
-                                label = "composerActionBg"
-                            )
-                            val actionFg by animateColorAsState(
-                                targetValue = if (hasText) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                },
-                                label = "composerActionFg"
-                            )
-
-                            // 52dp circular Voice Waveform / Send button (matches 1000126105.png & 1000126107.png)
-                            Surface(
-                                modifier = Modifier.size(52.dp),
-                                shape = CircleShape,
-                                color = actionBg,
-                                onClick = {
-                                    if (hasText) {
-                                        val trimmed = draftText.trim()
-                                        if (trimmed.isNotEmpty()) {
-                                            val editing = editingMsg
-                                            if (editing != null) {
-                                                onEditMessage(editing.clientMsgId, trimmed)
-                                                editingMsg = null
-                                            } else {
-                                                onSendMessage(trimmed, replyingToMsg)
-                                                replyingToMsg = null
-                                            }
-                                            onTypingChange(false)
-                                            draftText = ""
-                                        }
+                                val hasText = draftText.isNotBlank()
+                                val actionBg by animateColorAsState(
+                                    targetValue = if (hasText) {
+                                        MaterialTheme.colorScheme.primary
                                     } else {
-                                        val granted = ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.RECORD_AUDIO
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                        if (granted) {
-                                            startVoiceRecording()
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    },
+                                    label = "composerActionBg"
+                                )
+                                val actionFg by animateColorAsState(
+                                    targetValue = if (hasText) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                    label = "composerActionFg"
+                                )
+
+                                // 52dp circular Voice Waveform / Send button
+                                Surface(
+                                    modifier = composerFabModifier.size(52.dp),
+                                    shape = CircleShape,
+                                    color = actionBg,
+                                    shadowElevation = 3.dp,
+                                    onClick = {
+                                        if (hasText) {
+                                            val trimmed = draftText.trim()
+                                            if (trimmed.isNotEmpty()) {
+                                                val editing = editingMsg
+                                                if (editing != null) {
+                                                    onEditMessage(editing.clientMsgId, trimmed)
+                                                    editingMsg = null
+                                                } else {
+                                                    onSendMessage(trimmed, replyingToMsg)
+                                                    replyingToMsg = null
+                                                }
+                                                onTypingChange(false)
+                                                draftText = ""
+                                            }
                                         } else {
-                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (granted) {
+                                                startVoiceRecording()
+                                            } else {
+                                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
                                         }
                                     }
-                                }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (hasText) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.GraphicEq,
-                                        contentDescription = if (hasText) "Send message" else "Record voice note",
-                                        tint = actionFg
-                                    )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (hasText) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.GraphicEq,
+                                            contentDescription = if (hasText) "Send message" else "Record voice note",
+                                            tint = actionFg
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
+                    }
                 }
             }
+        }
+
+        if (showInAppMediaPicker) {
+            val recipientLabel = chat?.let {
+                ContactPhoneFormatter.formatChatTitle(it.displayName, it.jid, it.phoneNumber)
+            } ?: "Chat"
+            InAppMediaPickerSheet(
+                recipientName = recipientLabel,
+                onDismiss = { showInAppMediaPicker = false },
+                onSendMediaItems = { items, caption, hd ->
+                    items.forEachIndexed { idx, item ->
+                        onSendMediaWithCaption(
+                            item.uri,
+                            if (item.isVideo) "video" else "image",
+                            if (idx == 0) caption else "",
+                            hd
+                        )
+                    }
+                }
+            )
         }
 
         // M3 Expressive darkened-scrim long-press overlay with floating reaction bar + sharp bubble + M3E action card

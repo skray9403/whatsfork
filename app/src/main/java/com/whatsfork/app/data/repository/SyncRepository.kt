@@ -204,7 +204,8 @@ class SyncRepository(
         chatJid: String,
         uri: Uri,
         mediaKind: String,
-        caption: String = ""
+        caption: String = "",
+        hd: Boolean = false
     ) = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val detectedMime = resolver.getType(uri) ?: when (mediaKind) {
@@ -226,9 +227,36 @@ class SyncRepository(
         val safeName = origName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val clientId = UUID.randomUUID().toString()
         val localFile = File(decryptedMediaCacheDir(), "${clientId}_$safeName")
-        resolver.openInputStream(uri)?.use { input ->
-            localFile.outputStream().use { output -> input.copyTo(output) }
-        } ?: return@withContext
+        if (effectiveKind == "image" && !hd) {
+            val transcoded = runCatching {
+                val rawBmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return@runCatching false
+                val maxEdge = 1600
+                val scale = minOf(1f, maxEdge.toFloat() / maxOf(rawBmp.width, rawBmp.height).toFloat())
+                val outBmp = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(
+                        rawBmp,
+                        (rawBmp.width * scale).toInt().coerceAtLeast(1),
+                        (rawBmp.height * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else rawBmp
+                localFile.outputStream().use { out ->
+                    outBmp.compress(Bitmap.CompressFormat.JPEG, 84, out)
+                }
+                if (outBmp !== rawBmp) outBmp.recycle()
+                rawBmp.recycle()
+                localFile.exists() && localFile.length() > 0L
+            }.getOrDefault(false)
+            if (!transcoded) {
+                resolver.openInputStream(uri)?.use { input ->
+                    localFile.outputStream().use { output -> input.copyTo(output) }
+                } ?: return@withContext
+            }
+        } else {
+            resolver.openInputStream(uri)?.use { input ->
+                localFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: return@withContext
+        }
 
         val now = System.currentTimeMillis()
         val label = formatMediaLabel(effectiveKind, origName)
@@ -708,22 +736,34 @@ class SyncRepository(
         }
     }
 
+    private fun statusMediaDir(): File = File(context.filesDir, "status_media").apply { mkdirs() }
+
     fun statusImageFile(statusId: String): File? {
         val safe = statusId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-        val dir = decryptedMediaCacheDir()
-        return listOf("jpg", "png", "webp", "mp4")
-            .map { File(dir, "status_${safe}.$it") }
-            .firstOrNull { it.exists() && it.length() > 0L }
+        val dirs = listOf(statusMediaDir(), decryptedMediaCacheDir())
+        for (dir in dirs) {
+            val found = listOf("jpg", "png", "webp", "mp4")
+                .map { File(dir, "status_${safe}.$it") }
+                .firstOrNull { it.exists() && it.length() > 0L }
+            if (found != null) return found
+        }
+        return null
     }
 
     private fun statusProtoFile(statusId: String): File {
         val safe = statusId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-        return File(decryptedMediaCacheDir(), "status_${safe}.proto")
+        val primary = File(statusMediaDir(), "status_${safe}.proto")
+        if (primary.exists() && primary.length() > 0L) return primary
+        val legacy = File(decryptedMediaCacheDir(), "status_${safe}.proto")
+        return if (legacy.exists() && legacy.length() > 0L) legacy else primary
     }
 
     private fun statusMetaFile(statusId: String): File {
         val safe = statusId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-        return File(decryptedMediaCacheDir(), "status_${safe}.meta")
+        val primary = File(statusMediaDir(), "status_${safe}.meta")
+        if (primary.exists() && primary.length() > 0L) return primary
+        val legacy = File(decryptedMediaCacheDir(), "status_${safe}.meta")
+        return if (legacy.exists() && legacy.length() > 0L) legacy else primary
     }
 
     suspend fun ensureStatusMediaDownloaded(statusId: String): File? = withContext(Dispatchers.IO) {
@@ -743,7 +783,7 @@ class SyncRepository(
             else -> "jpg"
         }
         val safe = statusId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-        val dest = File(decryptedMediaCacheDir(), "status_${safe}.$ext")
+        val dest = File(statusMediaDir(), "status_${safe}.$ext")
         val res = bridge.sendCommand(
             type = "DOWNLOAD_MEDIA",
             params = mapOf(
@@ -1841,7 +1881,7 @@ class SyncRepository(
                         statusProtoFile(event.id).writeText(event.rawProtoBase64)
                         statusMetaFile(event.id).writeText("${event.mediaType.orEmpty()}|${event.mimeType.orEmpty()}")
                     }
-                    if (event.mediaType == "image") {
+                    if (event.mediaType == "image" || event.mediaType == "video") {
                         scope.launch { ensureStatusMediaDownloaded(event.id) }
                     }
                 }

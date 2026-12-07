@@ -9,6 +9,7 @@ lifecycle = "2.9.2"
 room = "2.8.5"
 datastore = "1.1.4"
 coil = "3.2.0"
+camerax = "1.4.2"
 biometric = "1.2.0-alpha05"
 coreKtx = "1.16.0"
 material3Adaptive = "1.2.0"
@@ -47,6 +48,10 @@ androidx-biometric = { group = "androidx.biometric", name = "biometric", version
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
+androidx-camera-core = { group = "androidx.camera", name = "camera-core", version.ref = "camerax" }
+androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camerax" }
+androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
+androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }

@@ -73,6 +73,8 @@ fun WhatsForkFloatingDock(
     onSelectTab: (RootTab) -> Unit,
     onActionClick: () -> Unit,
     unreadChatsCount: Int = 0,
+    pillModifier: Modifier = Modifier,
+    fabModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
     val dockBg = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -109,7 +111,7 @@ fun WhatsForkFloatingDock(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                modifier = Modifier
+                modifier = pillModifier
                     .wrapContentWidth()
                     .height(58.dp),
                 shape = RoundedCornerShape(999.dp),
@@ -150,7 +152,7 @@ fun WhatsForkFloatingDock(
                 label = "dock_fab_scale"
             )
             Surface(
-                modifier = Modifier
+                modifier = fabModifier
                     .size(58.dp)
                     .graphicsLayer {
                         scaleX = fabScale

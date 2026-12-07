@@ -57,6 +57,36 @@ pub fn unwrap_message<'a>(mut msg: &'a wa::Message) -> &'a wa::Message {
                 msg.bot_invoke_message
                     .as_option()
                     .and_then(|f| f.message.as_option())
+            })
+            .or_else(|| {
+                msg.status_mention_message
+                    .as_option()
+                    .and_then(|f| f.message.as_option())
+            })
+            .or_else(|| {
+                msg.associated_child_message
+                    .as_option()
+                    .and_then(|f| f.message.as_option())
+            })
+            .or_else(|| {
+                msg.group_status_mention_message
+                    .as_option()
+                    .and_then(|f| f.message.as_option())
+            })
+            .or_else(|| {
+                msg.group_status_message
+                    .as_option()
+                    .and_then(|f| f.message.as_option())
+            })
+            .or_else(|| {
+                msg.lottie_sticker_message
+                    .as_option()
+                    .and_then(|f| f.message.as_option())
+            })
+            .or_else(|| {
+                msg.spoiler_message
+                    .as_option()
+                    .and_then(|f| f.message.as_option())
             });
         match next {
             Some(inner) => msg = inner,

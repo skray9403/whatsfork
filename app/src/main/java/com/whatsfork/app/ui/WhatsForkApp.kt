@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -335,6 +337,7 @@ fun WhatsForkApp(
                     )
                 }
                 else -> {
+                    SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         val isRootTarget = currentRoute is AppRoute.Chats ||
                             currentRoute is AppRoute.Status ||
@@ -377,6 +380,7 @@ fun WhatsForkApp(
                         when (route) {
                             AppRoute.Chats -> {
                                 var isLoadingChannels by remember { mutableStateOf(false) }
+                                Box(modifier = Modifier.fillMaxSize()) {
                                 LaunchedEffect(homePagerState.currentPage) {
                                     if (homePagerState.currentPage == 1 && channels.isEmpty()) {
                                         isLoadingChannels = true
@@ -575,6 +579,32 @@ fun WhatsForkApp(
                                         )
                                     }
                                 }
+                                WhatsForkFloatingDock(
+                                    activeTab = activeTab,
+                                    onSelectTab = { tab ->
+                                        activeTab = tab
+                                        scope.launch {
+                                            homePagerState.animateScrollToPage(if (tab == RootTab.STATUS) 1 else 0)
+                                        }
+                                    },
+                                    onActionClick = {
+                                        when (activeTab) {
+                                            RootTab.STATUS -> backStack.add(AppRoute.StatusComposer)
+                                            else -> backStack.add(AppRoute.ContactPicker)
+                                        }
+                                    },
+                                    unreadChatsCount = unreadChatsCount,
+                                    pillModifier = Modifier.sharedBounds(
+                                        rememberSharedContentState(key = "dock_to_composer_pill"),
+                                        animatedVisibilityScope = this@AnimatedContent
+                                    ),
+                                    fabModifier = Modifier.sharedBounds(
+                                        rememberSharedContentState(key = "dock_to_composer_fab"),
+                                        animatedVisibilityScope = this@AnimatedContent
+                                    ),
+                                    modifier = Modifier.align(Alignment.BottomCenter)
+                                )
+                                }
                             }
                             is AppRoute.ChatDetail -> {
                                 val chat by app.syncRepository.observeChat(route.chatJid).collectAsState(initial = null)
@@ -606,6 +636,20 @@ fun WhatsForkApp(
                                     onSendMedia = { uri, kind ->
                                         scope.launch { app.syncRepository.enqueueOutgoingMedia(route.chatJid, uri, kind) }
                                     },
+                                    onSendMediaWithCaption = { uri, kind, caption, hd ->
+                                        scope.launch { app.syncRepository.enqueueOutgoingMedia(route.chatJid, uri, kind, caption, hd) }
+                                    },
+                                    onAutoDownloadMedia = { m ->
+                                        scope.launch { app.syncRepository.downloadMedia(m) }
+                                    },
+                                    composerPillModifier = Modifier.sharedBounds(
+                                        rememberSharedContentState(key = "dock_to_composer_pill"),
+                                        animatedVisibilityScope = this@AnimatedContent
+                                    ),
+                                    composerFabModifier = Modifier.sharedBounds(
+                                        rememberSharedContentState(key = "dock_to_composer_fab"),
+                                        animatedVisibilityScope = this@AnimatedContent
+                                    ),
                                     onSendVoiceNote = { file, dur, mime ->
                                         scope.launch { app.syncRepository.enqueueOutgoingVoiceNote(route.chatJid, file, dur, mime) }
                                     },
@@ -1228,18 +1272,13 @@ fun WhatsForkApp(
 
                         }
 
-                        val showDock = currentRoute is AppRoute.Chats ||
-                            currentRoute is AppRoute.Status
-
-                        if (showDock) {
+                        if (currentRoute is AppRoute.Status) {
                             WhatsForkFloatingDock(
                                 activeTab = activeTab,
                                 onSelectTab = { tab ->
                                     activeTab = tab
-                                    if (currentRoute !is AppRoute.Chats) {
-                                        backStack.clear()
-                                        backStack.add(AppRoute.Chats)
-                                    }
+                                    backStack.clear()
+                                    backStack.add(AppRoute.Chats)
                                     scope.launch {
                                         homePagerState.animateScrollToPage(if (tab == RootTab.STATUS) 1 else 0)
                                     }
@@ -1294,6 +1333,7 @@ fun WhatsForkApp(
                                 scope.launch { app.syncRepository.deleteChats(setOf(jid)) }
                             }
                         )
+                    }
                     }
                 }
             }
