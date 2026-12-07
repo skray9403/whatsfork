@@ -1,5 +1,6 @@
 package com.whatsfork.app.ui.screens
 
+import androidx.compose.foundation.layout.navigationBars
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -238,11 +241,10 @@ fun SettingsRoot(
             onLeadingClick = onBack,
             containerColor = MaterialTheme.colorScheme.surfaceContainer
         )
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 36.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = navBottom + 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Crisp Google Messages-style Hero Profile Card

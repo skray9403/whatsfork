@@ -1,5 +1,6 @@
 package com.whatsfork.app.ui.screens
 
+import androidx.compose.foundation.layout.navigationBars
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -18,6 +19,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -230,22 +236,38 @@ fun StatusRoot(
                 }
             } else {
                 item(key = "status_segmented_list") {
+                    val bundledGroups = remember(statuses) {
+                        statuses
+                            .groupBy { st ->
+                                when {
+                                    st.isMine -> "me"
+                                    st.authorName.isNotBlank() && !st.authorName.startsWith("+") ->
+                                        "name:${st.authorName.trim().lowercase(Locale.US)}"
+                                    else -> "jid:${st.authorJid.substringBefore('@')}"
+                                }
+                            }
+                            .values
+                            .map { list -> list.sortedBy { it.timestampMs } }
+                            .sortedByDescending { group -> group.maxOf { it.timestampMs } }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        statuses.forEachIndexed { idx, status ->
-                            val avatarKey = if (status.isMine) "me" else status.authorJid
+                        bundledGroups.forEachIndexed { idx, group ->
+                            val latest = group.last()
+                            val firstUnviewed = group.firstOrNull { !it.isViewed } ?: latest
+                            val avatarKey = if (latest.isMine) "me" else latest.authorJid
                             val avatarPath = avatarPaths[avatarKey]
                             LaunchedEffect(avatarKey) {
                                 onRequestAvatar(avatarKey)
                             }
-                            val ringStroke = if (status.isViewed) 1.5.dp else 2.5.dp
-                            val ringColor = if (status.isViewed) semantics.statusRingViewed else semantics.statusRingUnviewed
+                            val unviewedColor = semantics.statusRingUnviewed
+                            val viewedColor = semantics.statusRingViewed
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .bouncyPress(0.985f),
-                                shape = segmentedCardShape(idx, statuses.size),
+                                shape = segmentedCardShape(idx, bundledGroups.size),
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                onClick = { onOpenStatus(status) }
+                                onClick = { onOpenStatus(firstUnviewed) }
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -254,26 +276,47 @@ fun StatusRoot(
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Surface(
-                                        modifier = Modifier.size(44.dp),
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        border = BorderStroke(ringStroke, ringColor)
+                                    // Segmented WhatsApp-style status ring (1 arc per bundled update)
+                                    Box(
+                                        modifier = Modifier.size(48.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            if (!avatarPath.isNullOrBlank()) {
-                                                AsyncImage(
-                                                    model = File(avatarPath),
-                                                    contentDescription = status.authorName,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
+                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                            val count = group.size.coerceAtMost(24)
+                                            val strokePx = 2.4.dp.toPx()
+                                            val gapDeg = if (count > 1) 8f else 0f
+                                            val sweep = (360f - count * gapDeg) / count
+                                            group.take(count).forEachIndexed { segIdx, st ->
+                                                val startAngle = -90f + segIdx * (sweep + gapDeg) + gapDeg / 2f
+                                                drawArc(
+                                                    color = if (st.isViewed) viewedColor else unviewedColor,
+                                                    startAngle = startAngle,
+                                                    sweepAngle = sweep,
+                                                    useCenter = false,
+                                                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
                                                 )
-                                            } else {
-                                                Text(
-                                                    text = status.authorName.take(1).uppercase(),
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            modifier = Modifier.size(40.dp),
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                if (!avatarPath.isNullOrBlank()) {
+                                                    AsyncImage(
+                                                        model = File(avatarPath),
+                                                        contentDescription = latest.authorName,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = latest.authorName.take(1).uppercase(),
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -284,14 +327,14 @@ fun StatusRoot(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
-                                                text = status.authorName,
+                                                text = latest.authorName,
                                                 style = MaterialTheme.typography.titleMedium,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false)
                                             )
-                                            if (status.isMine) {
+                                            if (latest.isMine) {
                                                 Surface(
                                                     shape = CircleShape,
                                                     color = MaterialTheme.colorScheme.secondaryContainer
@@ -305,8 +348,14 @@ fun StatusRoot(
                                                 }
                                             }
                                         }
+                                        val subtitle = if (group.size > 1) {
+                                            "${group.size} updates · ${formatShortTimestamp(latest.timestampMs)}"
+                                        } else {
+                                            val preview = stripWhatsAppMarkdown(latest.previewText)
+                                            if (preview.isNotBlank()) preview else formatShortTimestamp(latest.timestampMs)
+                                        }
                                         Text(
-                                            text = stripWhatsAppMarkdown(status.previewText),
+                                            text = subtitle,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -505,25 +554,38 @@ fun StatusRoot(
 @Composable
 fun StatusViewerOverlay(
     status: StatusEntity,
+    bundledStatuses: List<StatusEntity> = listOf(status),
+    resolveLocalPath: (String) -> String? = { null },
     imagePath: String? = null,
-    onEnsureMedia: (suspend () -> String?)? = null,
+    onEnsureMedia: (suspend (String) -> String?)? = null,
     onSaveToGallery: ((String) -> Unit)? = null,
     onOpenExternalVideo: ((String) -> Unit)? = null,
-    onDelete: (() -> Unit)? = null,
+    onDelete: ((String) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var progress by remember(status.id) { mutableFloatStateOf(0f) }
+    val queue = remember(bundledStatuses, status.id) {
+        bundledStatuses.ifEmpty { listOf(status) }
+    }
+    var currentIndex by remember(queue, status.id) {
+        mutableIntStateOf(queue.indexOfFirst { it.id == status.id }.coerceAtLeast(0))
+    }
+    val activeStatus = queue.getOrElse(currentIndex) { status }
+
+    var progress by remember(activeStatus.id) { mutableFloatStateOf(0f) }
     var confirmDelete by remember { mutableStateOf(false) }
     var isPaused by remember { mutableStateOf(false) }
-    var resolvedPath by remember(status.id, imagePath) { mutableStateOf(imagePath) }
-    var isLoadingMedia by remember(status.id) { mutableStateOf(false) }
-    var retryTick by remember(status.id) { mutableIntStateOf(0) }
+    val initialPath = remember(activeStatus.id, imagePath) {
+        resolveLocalPath(activeStatus.id) ?: if (activeStatus.id == status.id) imagePath else null
+    }
+    var resolvedPath by remember(activeStatus.id, initialPath) { mutableStateOf(initialPath) }
+    var isLoadingMedia by remember(activeStatus.id) { mutableStateOf(false) }
+    var retryTick by remember(activeStatus.id) { mutableIntStateOf(0) }
 
-    LaunchedEffect(status.id, retryTick) {
+    LaunchedEffect(activeStatus.id, retryTick) {
         if (resolvedPath.isNullOrBlank() && onEnsureMedia != null) {
             isLoadingMedia = true
-            val fetched = onEnsureMedia()
+            val fetched = onEnsureMedia(activeStatus.id)
             if (!fetched.isNullOrBlank()) {
                 resolvedPath = fetched
             }
@@ -531,7 +593,7 @@ fun StatusViewerOverlay(
         }
     }
 
-    LaunchedEffect(status.id, confirmDelete, isLoadingMedia, isPaused) {
+    LaunchedEffect(activeStatus.id, confirmDelete, isLoadingMedia, isPaused) {
         if (confirmDelete || isLoadingMedia || isPaused) return@LaunchedEffect
         val totalMs = 7000L
         val stepMs = 50L
@@ -542,7 +604,11 @@ fun StatusViewerOverlay(
             elapsed += stepMs
             progress = (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
         }
-        onBack()
+        if (currentIndex + 1 < queue.size) {
+            currentIndex += 1
+        } else {
+            onBack()
+        }
     }
 
     val mediaFile = resolvedPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
@@ -556,12 +622,27 @@ fun StatusViewerOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(bgColor)
-            .pointerInput(status.id) {
+            .pointerInput(activeStatus.id, currentIndex, queue.size) {
                 detectTapGestures(
                     onPress = {
                         isPaused = true
                         tryAwaitRelease()
                         isPaused = false
+                    },
+                    onTap = { offset ->
+                        if (offset.x < size.width * 0.30f) {
+                            if (currentIndex > 0) {
+                                currentIndex -= 1
+                            } else {
+                                progress = 0f
+                            }
+                        } else {
+                            if (currentIndex + 1 < queue.size) {
+                                currentIndex += 1
+                            } else {
+                                onBack()
+                            }
+                        }
                     }
                 )
             }
@@ -610,7 +691,7 @@ fun StatusViewerOverlay(
                             }
                         }
                         Text(
-                            text = status.previewText.ifBlank { "Video status" },
+                            text = activeStatus.previewText.ifBlank { "Video status" },
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White,
                             textAlign = TextAlign.Center
@@ -635,7 +716,7 @@ fun StatusViewerOverlay(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
-                val cleanCaption = status.previewText
+                val cleanCaption = activeStatus.previewText
                     .removePrefix("Photo · ")
                     .removePrefix("Video · ")
                     .trim()
@@ -682,7 +763,7 @@ fun StatusViewerOverlay(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = status.previewText,
+                            text = activeStatus.previewText,
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             textAlign = TextAlign.Center,
@@ -720,15 +801,27 @@ fun StatusViewerOverlay(
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            LinearProgressIndicator(
-                progress = { progress },
-                color = if (isImmersiveDark) Color.White else MaterialTheme.colorScheme.primary,
-                trackColor = if (isImmersiveDark) Color.White.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surfaceContainerHighest,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(CircleShape)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                queue.forEachIndexed { segIdx, _ ->
+                    val segProgress = when {
+                        segIdx < currentIndex -> 1f
+                        segIdx == currentIndex -> progress
+                        else -> 0f
+                    }
+                    LinearProgressIndicator(
+                        progress = { segProgress },
+                        color = if (isImmersiveDark) Color.White else MaterialTheme.colorScheme.primary,
+                        trackColor = if (isImmersiveDark) Color.White.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -743,14 +836,14 @@ fun StatusViewerOverlay(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = status.authorName,
+                        text = activeStatus.authorName,
                         style = MaterialTheme.typography.titleMedium,
                         color = fgColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = formatShortTimestamp(status.timestampMs),
+                        text = formatShortTimestamp(activeStatus.timestampMs),
                         style = MaterialTheme.typography.labelSmall,
                         color = subFgColor
                     )
@@ -785,7 +878,7 @@ fun StatusViewerOverlay(
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    onDelete()
+                    onDelete(activeStatus.id)
                 }) {
                     Text("Delete", color = MaterialTheme.colorScheme.error)
                 }
@@ -1073,11 +1166,10 @@ fun ChannelDetailScreen(
             }
         )
 
+        val chNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 32.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = chNavBottom + 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (channel.description.isNotBlank()) {

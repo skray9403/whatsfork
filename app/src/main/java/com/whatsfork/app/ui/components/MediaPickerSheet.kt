@@ -4,10 +4,13 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.widget.Toast
+import android.util.LruCache
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,23 +21,38 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,38 +60,46 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.FlashAuto
+import androidx.compose.material.icons.rounded.FlashOff
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Hd
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,6 +109,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -93,30 +122,44 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
+import com.whatsfork.app.ui.theme.GoogleMessagesMotion
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-data class SelectedMediaItem(
-    val uri: Uri,
-    val isVideo: Boolean = false
-)
-
-private data class DeviceMediaEntry(
+data class DeviceMediaItem(
     val id: Long,
     val uri: Uri,
     val isVideo: Boolean,
-    val durationMs: Long
+    val durationMs: Long,
+    val dateAddedSec: Long,
+    val monthLabel: String
 )
 
+data class SelectedMediaItem(
+    val uri: Uri,
+    val isVideo: Boolean
+)
+
+private object VideoThumbCache {
+    private val cache = object : LruCache<Long, Bitmap>(64) {}
+    fun get(id: Long): Bitmap? = cache.get(id)
+    fun put(id: Long, bmp: Bitmap) {
+        cache.put(id, bmp)
+    }
+}
+
 /**
- * Google Messages-style dark M3E Media Picker:
- * - Top live CameraX viewfinder with 0.5x / 1x / 2x zoom pills, camera flip, and capture shutter
- * - Bottom 3-column MediaStore grid (All / Photos / Videos) with multi-select + System Photo Picker fallback
- * - Transitions straight into the dark ambient-blurred Caption & HD Preview before sending.
+ * Full-screen edge-to-edge Google Messages Camera + Gallery Picker:
+ * - True edge-to-edge full-screen Dialog (zero top gap, zero bottom black bar cutoff)
+ * - Top edge-to-edge CameraX viewfinder with Close, Flash, 0.5/1.0/2.0 zoom, centered double-ring shutter, Flip & Photo/Video pill
+ * - Swipe-up expandable bottom gallery sheet with tight 3-column grid, month headers, real decoded video thumbnails, and multi-select
+ * - Transitions into the ambient-blurred Caption + HD Preview screen before sending
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,9 +169,6 @@ fun InAppMediaPickerSheet(
     onSendMediaItems: (items: List<SelectedMediaItem>, caption: String, hd: Boolean) -> Unit
 ) {
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val selectedItems = remember { mutableStateListOf<SelectedMediaItem>() }
-    var previewMode by remember { mutableStateOf(false) }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -136,19 +176,8 @@ fun InAppMediaPickerSheet(
                 PackageManager.PERMISSION_GRANTED
         )
     }
-    val requiredMediaPerms = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-        } else {
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
-    }
     var hasMediaPermission by remember {
-        mutableStateOf(
-            requiredMediaPerms.any {
-                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-            }
-        )
+        mutableStateOf(checkMediaReadPermission(context))
     }
 
     val cameraPermLauncher = rememberLauncherForActivityResult(
@@ -157,32 +186,46 @@ fun InAppMediaPickerSheet(
 
     val mediaPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { results -> hasMediaPermission = results.values.any { it } }
+    ) { results ->
+        hasMediaPermission = results.values.any { it } || checkMediaReadPermission(context)
+    }
 
     val systemPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(10)
     ) { uris ->
         if (uris.isNotEmpty()) {
-            selectedItems.clear()
-            uris.forEach { uri ->
-                val isVid = context.contentResolver.getType(uri)?.startsWith("video/") == true
-                selectedItems.add(SelectedMediaItem(uri, isVid))
+            val mapped = uris.map { uri ->
+                val mime = context.contentResolver.getType(uri).orEmpty()
+                SelectedMediaItem(uri = uri, isVideo = mime.startsWith("video/"))
             }
-            previewMode = true
+            onSendMediaItems(mapped, "", false)
+            onDismiss()
         }
     }
 
-    var filterTab by remember { mutableStateOf("Photos") }
-    var mediaEntries by remember { mutableStateOf<List<DeviceMediaEntry>>(emptyList()) }
-    var isLoadingGrid by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!hasMediaPermission) {
+            mediaPermLauncher.launch(requiredMediaPermissions())
+        }
+    }
+
+    var filterTab by remember { mutableStateOf("All") } // "All" | "Photos" | "Videos"
+    var isGalleryExpanded by remember { mutableStateOf(false) }
+    var mediaItems by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
+    var isLoadingMedia by remember { mutableStateOf(true) }
+    val selectedItems = remember { mutableStateListOf<SelectedMediaItem>() }
+    var previewMode by remember { mutableStateOf(false) }
 
     LaunchedEffect(hasMediaPermission, filterTab) {
-        if (!hasMediaPermission) return@LaunchedEffect
-        isLoadingGrid = true
-        mediaEntries = withContext(Dispatchers.IO) {
-            queryDeviceMedia(context, filterTab)
+        if (!hasMediaPermission) {
+            isLoadingMedia = false
+            return@LaunchedEffect
         }
-        isLoadingGrid = false
+        isLoadingMedia = true
+        mediaItems = withContext(Dispatchers.IO) {
+            loadDeviceMedia(context, filterTab)
+        }
+        isLoadingMedia = false
     }
 
     if (previewMode && selectedItems.isNotEmpty()) {
@@ -202,238 +245,324 @@ fun InAppMediaPickerSheet(
         return
     }
 
-    ModalBottomSheet(
+    val entranceOffset = remember { Animatable(1f) }
+    LaunchedEffect(Unit) {
+        entranceOffset.animateTo(0f, animationSpec = GoogleMessagesMotion.enterSpec(340))
+    }
+
+    val cameraFraction by animateFloatAsState(
+        targetValue = if (isGalleryExpanded) 0f else 0.54f,
+        animationSpec = GoogleMessagesMotion.spatialSpring(),
+        label = "cameraSheetFraction"
+    )
+    val sheetCornerRadius by animateDpAsState(
+        targetValue = if (isGalleryExpanded) 0.dp else 24.dp,
+        animationSpec = GoogleMessagesMotion.spatialSpring(),
+        label = "sheetCornerRadius"
+    )
+
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color(0xFF141416),
-        contentColor = Color.White,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 520.dp, max = 680.dp)
-                .navigationBarsPadding()
+                .fillMaxSize()
+                .background(Color.Black)
+                .graphicsLayer {
+                    translationY = entranceOffset.value * size.height * 0.14f
+                    alpha = 1f - (entranceOffset.value * 0.35f)
+                }
         ) {
+            val totalHeight = maxHeight
+            val cameraHeight = totalHeight * cameraFraction
+
             Column(modifier = Modifier.fillMaxSize()) {
-                // Top Live CameraX Viewfinder Card
-                LiveCameraPreviewCard(
-                    hasPermission = hasCameraPermission,
-                    onRequestPermission = { cameraPermLauncher.launch(Manifest.permission.CAMERA) },
-                    onPhotoCaptured = { uri ->
-                        selectedItems.clear()
-                        selectedItems.add(SelectedMediaItem(uri, isVideo = false))
-                        previewMode = true
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
-                        .height(232.dp)
-                )
-
-                Spacer(Modifier.height(12.dp))
-
-                // Filter Tabs + System Picker Shortcut
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf("Photos", "Videos", "All").forEach { tab ->
-                        val active = filterTab == tab
-                        Surface(
-                            onClick = { filterTab = tab },
-                            shape = CircleShape,
-                            color = if (active) Color(0xFF2D3138) else Color.Transparent
-                        ) {
-                            Text(
-                                text = tab,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (active) Color.White else Color.White.copy(alpha = 0.65f),
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Surface(
-                        onClick = {
-                            systemPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                            )
+                // 1. Edge-to-Edge Live Camera Viewfinder (collapses smoothly when gallery is swiped up)
+                if (cameraFraction > 0.02f) {
+                    LiveCameraPreviewCard(
+                        hasPermission = hasCameraPermission,
+                        onClose = onDismiss,
+                        onRequestPermission = { cameraPermLauncher.launch(Manifest.permission.CAMERA) },
+                        onPhotoCaptured = { uri ->
+                            selectedItems.clear()
+                            selectedItems.add(SelectedMediaItem(uri, isVideo = false))
+                            previewMode = true
                         },
-                        shape = CircleShape,
-                        color = Color(0xFF24262B)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PhotoLibrary,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "System",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(cameraHeight)
+                    )
                 }
 
-                Spacer(Modifier.height(10.dp))
-
-                // Bottom 3-Column MediaStore Grid
-                if (!hasMediaPermission) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = "Allow access to show your recent photos right here",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.78f)
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FilledTonalButton(
-                                onClick = { mediaPermLauncher.launch(requiredMediaPerms) },
-                                shape = CircleShape
-                            ) {
-                                Text("Allow gallery")
-                            }
-                            Surface(
-                                onClick = {
-                                    systemPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                    )
-                                },
-                                shape = CircleShape,
-                                color = Color(0xFF2A2C32)
-                            ) {
-                                Text(
-                                    text = "Use system picker",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                                )
-                            }
-                        }
-                    }
-                } else if (isLoadingGrid && mediaEntries.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
-                    }
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 84.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        items(mediaEntries, key = { it.id }) { entry ->
-                            val selIdx = selectedItems.indexOfFirst { it.uri == entry.uri }
-                            val isSelected = selIdx >= 0
-                            Box(
+                // 2. Bottom Expandable Gallery Sheet (swipes up smoothly into full-screen dark picker)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    shape = RoundedCornerShape(topStart = sheetCornerRadius, topEnd = sheetCornerRadius),
+                    color = Color(0xFF121214),
+                    contentColor = Color.White
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (isGalleryExpanded) Modifier.statusBarsPadding() else Modifier)
+                        ) {
+                            // Drag handle / expanded top header
+                            Column(
                                 modifier = Modifier
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0xFF23252A))
-                                    .clickable {
-                                        if (isSelected) {
-                                            selectedItems.removeAt(selIdx)
-                                        } else {
-                                            selectedItems.add(SelectedMediaItem(entry.uri, entry.isVideo))
-                                        }
+                                    .fillMaxWidth()
+                                    .pointerInput(isGalleryExpanded) {
+                                        var cumulativeDrag = 0f
+                                        detectVerticalDragGestures(
+                                            onDragStart = { cumulativeDrag = 0f },
+                                            onVerticalDrag = { _, dragAmount ->
+                                                cumulativeDrag += dragAmount
+                                            },
+                                            onDragEnd = {
+                                                if (!isGalleryExpanded && cumulativeDrag < -48f) {
+                                                    isGalleryExpanded = true
+                                                } else if (isGalleryExpanded && cumulativeDrag > 56f) {
+                                                    isGalleryExpanded = false
+                                                } else if (!isGalleryExpanded && cumulativeDrag > 120f) {
+                                                    onDismiss()
+                                                }
+                                            }
+                                        )
                                     }
                             ) {
-                                AsyncImage(
-                                    model = entry.uri,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (isSelected) {
+                                if (!isGalleryExpanded) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { isGalleryExpanded = true }
+                                            .padding(top = 10.dp, bottom = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(36.dp)
+                                                .height(4.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.28f))
+                                        )
+                                    }
+                                } else {
+                                    // Expanded Google Messages header: ← To <recipient> | Collections
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(onClick = { isGalleryExpanded = false }) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = "Collapse gallery",
+                                                tint = Color.White
+                                            )
+                                        }
+                                        Text(
+                                            text = "To $recipientName",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.White.copy(alpha = 0.12f),
+                                            onClick = {
+                                                systemPickerLauncher.launch(
+                                                    PickVisualMediaRequest(
+                                                        ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                                    )
+                                                )
+                                            }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Collections,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = "Collections",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+
+                                    // Compact Filter Pills in Expanded Mode
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                                            .padding(bottom = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf("All", "Photos", "Videos").forEach { tab ->
+                                            val active = filterTab == tab
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (active) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    Color.White.copy(alpha = 0.09f)
+                                                },
+                                                onClick = { filterTab = tab }
+                                            ) {
+                                                Text(
+                                                    text = tab,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = if (active) {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    } else {
+                                                        Color.White.copy(alpha = 0.82f)
+                                                    },
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 3-Column Edge-to-Edge Media Grid (true edge-to-edge bottom!)
+                            when {
+                                !hasMediaPermission -> {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .border(
-                                                width = 2.5.dp,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                shape = RoundedCornerShape(14.dp)
+                                            .padding(24.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.PhotoLibrary,
+                                                contentDescription = null,
+                                                tint = Color.White.copy(alpha = 0.72f),
+                                                modifier = Modifier.size(38.dp)
                                             )
-                                            .background(Color.Black.copy(alpha = 0.22f))
-                                    )
+                                            Text(
+                                                text = "Allow photo & video access for quick picker",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Color.White.copy(alpha = 0.82f)
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                FilledTonalButton(
+                                                    onClick = { mediaPermLauncher.launch(requiredMediaPermissions()) },
+                                                    shape = CircleShape
+                                                ) {
+                                                    Text("Allow")
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        systemPickerLauncher.launch(
+                                                            PickVisualMediaRequest(
+                                                                ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                                            )
+                                                        )
+                                                    },
+                                                    shape = CircleShape
+                                                ) {
+                                                    Text("Collections")
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                                // Selection indicator circle top-right
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(6.dp)
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isSelected) MaterialTheme.colorScheme.primary
-                                            else Color.Black.copy(alpha = 0.36f)
-                                        )
-                                        .border(
-                                            width = 1.5.dp,
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
-                                            shape = CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isSelected) {
-                                        Text(
-                                            text = "${selIdx + 1}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimary
+                                isLoadingMedia -> {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            strokeWidth = 2.5.dp
                                         )
                                     }
                                 }
-                                if (entry.isVideo) {
-                                    Surface(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(6.dp),
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.62f)
+                                mediaItems.isEmpty() -> {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PlayArrow,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                            if (entry.durationMs > 0L) {
-                                                val sec = (entry.durationMs / 1000L).toInt()
-                                                Text(
-                                                    text = "%d:%02d".format(sec / 60, sec % 60),
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                    color = Color.White
+                                        Text(
+                                            text = "No ${filterTab.lowercase(Locale.US)} found on device",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color.White.copy(alpha = 0.65f)
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    val groupedByMonth = remember(mediaItems, isGalleryExpanded) {
+                                        if (isGalleryExpanded) {
+                                            mediaItems.groupBy { it.monthLabel }
+                                        } else {
+                                            mapOf("" to mediaItems)
+                                        }
+                                    }
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(3),
+                                        contentPadding = PaddingValues(
+                                            start = 2.dp,
+                                            end = 2.dp,
+                                            top = 2.dp,
+                                            bottom = navBottomPadding + if (selectedItems.isNotEmpty()) 88.dp else 16.dp
+                                        ),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        groupedByMonth.forEach { (month, itemsInMonth) ->
+                                            if (month.isNotBlank()) {
+                                                item(
+                                                    key = "hdr_$month",
+                                                    span = { GridItemSpan(maxLineSpan) }
+                                                ) {
+                                                    Text(
+                                                        text = month,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = Color.White.copy(alpha = 0.9f),
+                                                        modifier = Modifier.padding(
+                                                            start = 12.dp,
+                                                            end = 12.dp,
+                                                            top = 14.dp,
+                                                            bottom = 8.dp
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                            items(itemsInMonth, key = { it.id }) { item ->
+                                                val selIndex = selectedItems.indexOfFirst { it.uri == item.uri }
+                                                GalleryTile(
+                                                    item = item,
+                                                    selectedIndex = if (selIndex >= 0) selIndex + 1 else null,
+                                                    onClick = {
+                                                        if (selIndex >= 0) {
+                                                            selectedItems.removeAt(selIndex)
+                                                        } else {
+                                                            selectedItems.add(SelectedMediaItem(item.uri, item.isVideo))
+                                                        }
+                                                    }
                                                 )
                                             }
                                         }
@@ -441,38 +570,45 @@ fun InAppMediaPickerSheet(
                                 }
                             }
                         }
-                    }
-                }
-            }
 
-            // Floating multi-select Next pill
-            if (selectedItems.isNotEmpty()) {
-                Surface(
-                    onClick = { previewMode = true },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Done (${selectedItems.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "Preview and send",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        // Floating "Next / Attach" Pill when 1+ media items are selected
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = selectedItems.isNotEmpty(),
+                            enter = slideInVertically(GoogleMessagesMotion.enterSpec(260)) { it } +
+                                fadeIn(GoogleMessagesMotion.fadeEnterSpec(180)),
+                            exit = slideOutVertically(GoogleMessagesMotion.exitSpec(180)) { it } +
+                                fadeOut(GoogleMessagesMotion.fadeExitSpec(120)),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shadowElevation = 8.dp,
+                                onClick = { previewMode = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (selectedItems.size == 1) "Add caption" else "Next (${selectedItems.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = "Preview",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -483,6 +619,7 @@ fun InAppMediaPickerSheet(
 @Composable
 private fun LiveCameraPreviewCard(
     hasPermission: Boolean,
+    onClose: () -> Unit,
     onRequestPermission: () -> Unit,
     onPhotoCaptured: (Uri) -> Unit,
     modifier: Modifier = Modifier
@@ -490,200 +627,295 @@ private fun LiveCameraPreviewCard(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var useFrontCamera by remember { mutableStateOf(false) }
-    var zoomRatio by remember { mutableFloatStateOf(1.0f) }
+    var selectedZoom by remember { mutableFloatStateOf(1f) }
+    var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
+    var isVideoMode by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var isCapturing by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFF1F2126))
+            .background(Color.Black)
     ) {
         if (!hasPermission) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(onClick = onRequestPermission),
+                    .align(Alignment.Center)
+                    .statusBarsPadding()
+                    .padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    modifier = Modifier.size(52.dp),
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.14f)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhotoCamera,
-                            contentDescription = "Enable camera",
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
+                Icon(
+                    imageVector = Icons.Rounded.CameraAlt,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.78f),
+                    modifier = Modifier.size(34.dp)
+                )
                 Text(
-                    text = "Tap to open live camera",
+                    text = "Live camera viewfinder",
                     style = MaterialTheme.typography.titleSmall,
                     color = Color.White
                 )
-            }
-        } else {
-            val previewView = remember {
-                PreviewView(context).apply {
-                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                FilledTonalButton(onClick = onRequestPermission, shape = CircleShape) {
+                    Text("Enable camera")
                 }
             }
+            // Top-left close button even without camera permission
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(8.dp)
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+            }
+            return
+        }
 
-            DisposableEffect(useFrontCamera, lifecycleOwner) {
-                val providerFuture = ProcessCameraProvider.getInstance(context)
-                val executor = ContextCompat.getMainExecutor(context)
-                val listener = Runnable {
-                    runCatching {
-                        val provider = providerFuture.get()
-                        val preview = Preview.Builder().build().also {
-                            it.surfaceProvider = previewView.surfaceProvider
-                        }
-                        val capture = ImageCapture.Builder()
-                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                            .build()
-                        val selector = if (useFrontCamera) {
-                            CameraSelector.DEFAULT_FRONT_CAMERA
-                        } else {
-                            CameraSelector.DEFAULT_BACK_CAMERA
-                        }
-                        provider.unbindAll()
-                        val camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
-                        boundCamera = camera
-                        imageCapture = capture
-                        camera.cameraControl.setZoomRatio(zoomRatio)
+        val previewView = remember {
+            PreviewView(context).apply {
+                scaleType = PreviewView.ScaleType.FILL_CENTER
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            }
+        }
+
+        DisposableEffect(lifecycleOwner, useFrontCamera) {
+            val providerFuture = ProcessCameraProvider.getInstance(context)
+            val mainExecutor = ContextCompat.getMainExecutor(context)
+            var provider: ProcessCameraProvider? = null
+            val listener = Runnable {
+                runCatching {
+                    val p = providerFuture.get()
+                    provider = p
+                    val preview = Preview.Builder().build().also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
+                    val capture = ImageCapture.Builder()
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .setFlashMode(flashMode)
+                        .build()
+                    val selector = if (useFrontCamera) {
+                        CameraSelector.DEFAULT_FRONT_CAMERA
+                    } else {
+                        CameraSelector.DEFAULT_BACK_CAMERA
+                    }
+                    p.unbindAll()
+                    val cam = p.bindToLifecycle(lifecycleOwner, selector, preview, capture)
+                    boundCamera = cam
+                    imageCapture = capture
+                }
+            }
+            providerFuture.addListener(listener, mainExecutor)
+            onDispose {
+                runCatching { provider?.unbindAll() }
+            }
+        }
+
+        LaunchedEffect(boundCamera, selectedZoom) {
+            val cam = boundCamera ?: return@LaunchedEffect
+            val zState = cam.cameraInfo.zoomState.value
+            val minZ = zState?.minZoomRatio ?: 1f
+            val maxZ = zState?.maxZoomRatio ?: 4f
+            cam.cameraControl.setZoomRatio(selectedZoom.coerceIn(minZ, maxZ))
+        }
+
+        LaunchedEffect(imageCapture, flashMode) {
+            imageCapture?.flashMode = flashMode
+        }
+
+        AndroidView(
+            factory = { previewView },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Subtle top & bottom gradient scrims for icon legibility
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(84.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.48f), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(172.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f))
+                    )
+                )
+        )
+
+        // Top Bar: Close (left) + Flash toggle (right)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close camera",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            IconButton(
+                onClick = {
+                    flashMode = when (flashMode) {
+                        ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
+                        ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
+                        else -> ImageCapture.FLASH_MODE_OFF
                     }
                 }
-                providerFuture.addListener(listener, executor)
-                onDispose {
-                    runCatching { providerFuture.get().unbindAll() }
-                }
-            }
-
-            LaunchedEffect(zoomRatio, boundCamera) {
-                boundCamera?.let { cam ->
-                    val state = cam.cameraInfo.zoomState.value
-                    val clamped = if (state != null) {
-                        zoomRatio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
-                    } else zoomRatio
-                    cam.cameraControl.setZoomRatio(clamped)
-                }
-            }
-
-            AndroidView(
-                factory = { previewView },
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Bottom translucent controls: Flip | Zoom pills | Shutter
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
-                        )
-                    )
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                Icon(
+                    imageVector = when (flashMode) {
+                        ImageCapture.FLASH_MODE_ON -> Icons.Rounded.FlashOn
+                        ImageCapture.FLASH_MODE_AUTO -> Icons.Rounded.FlashAuto
+                        else -> Icons.Rounded.FlashOff
+                    },
+                    contentDescription = "Flash mode",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+
+        // Bottom Google Messages Camera Controls: Zoom pill | Centered Shutter + Right Flip | Photo/Video pill
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Zoom Pill (0.5 | 1.0 | 2.0)
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.45f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(0.5f to "0.5", 1f to "1.0", 2f to "2.0").forEach { (zoomVal, label) ->
+                        val active = selectedZoom == zoomVal
+                        Surface(
+                            shape = CircleShape,
+                            color = if (active) Color.White else Color.Transparent,
+                            onClick = { selectedZoom = zoomVal }
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) Color.Black else Color.White,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Centered Double-Ring Shutter + Flip Camera to its Right (1:1 Google Messages)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+            ) {
+                // Centered double-ring shutter
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .border(3.dp, Color.White, CircleShape)
+                        .padding(5.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isVideoMode) Color(0xFFE53935)
+                            else if (isCapturing) Color.White.copy(alpha = 0.6f)
+                            else Color.White
+                        )
+                        .clickable(enabled = !isCapturing) {
+                            val capture = imageCapture ?: return@clickable
+                            isCapturing = true
+                            val outFile = File(context.cacheDir, "wf_cam_${System.currentTimeMillis()}.jpg")
+                            val opts = ImageCapture.OutputFileOptions.Builder(outFile).build()
+                            capture.takePicture(
+                                opts,
+                                ContextCompat.getMainExecutor(context),
+                                object : ImageCapture.OnImageSavedCallback {
+                                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                        isCapturing = false
+                                        onPhotoCaptured(Uri.fromFile(outFile))
+                                    }
+
+                                    override fun onError(exception: ImageCaptureException) {
+                                        isCapturing = false
+                                    }
+                                }
+                            )
+                        }
+                )
+
+                // Flip camera button to the right of shutter
                 Surface(
-                    onClick = { useFrontCamera = !useFrontCamera },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 28.dp)
+                        .size(46.dp),
                     shape = CircleShape,
                     color = Color.Black.copy(alpha = 0.45f),
-                    modifier = Modifier.size(38.dp)
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                    onClick = { useFrontCamera = !useFrontCamera }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Cameraswitch,
-                            contentDescription = "Switch camera",
+                            contentDescription = "Flip camera",
                             tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
+            }
 
-                // 0.5x / 1x / 2x Zoom pill
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.48f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+            // Photo / Video mode pill
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(false to "Photo", true to "Video").forEach { (videoTab, label) ->
+                    val active = isVideoMode == videoTab
+                    Surface(
+                        shape = CircleShape,
+                        color = if (active) Color.White.copy(alpha = 0.24f) else Color.Transparent,
+                        onClick = { isVideoMode = videoTab }
                     ) {
-                        listOf(0.5f to ".5", 1.0f to "1x", 2.0f to "2").forEach { (ratio, label) ->
-                            val selected = kotlin.math.abs(zoomRatio - ratio) < 0.1f
-                            Surface(
-                                onClick = { zoomRatio = ratio },
-                                shape = CircleShape,
-                                color = if (selected) Color.White else Color.Transparent
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (selected) Color.Black else Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Shutter button
-                Surface(
-                    onClick = {
-                        val cap = imageCapture ?: return@Surface
-                        if (isCapturing) return@Surface
-                        isCapturing = true
-                        val dir = File(context.cacheDir, "decrypted_media").apply { mkdirs() }
-                        val outFile = File(dir, "cam_${System.currentTimeMillis()}.jpg")
-                        val outputOpts = ImageCapture.OutputFileOptions.Builder(outFile).build()
-                        cap.takePicture(
-                            outputOpts,
-                            ContextCompat.getMainExecutor(context),
-                            object : ImageCapture.OnImageSavedCallback {
-                                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                                    isCapturing = false
-                                    val uri = runCatching {
-                                        FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            outFile
-                                        )
-                                    }.getOrElse { Uri.fromFile(outFile) }
-                                    onPhotoCaptured(uri)
-                                }
-
-                                override fun onError(exception: ImageCaptureException) {
-                                    isCapturing = false
-                                    Toast.makeText(context, "Capture failed", Toast.LENGTH_SHORT).show()
-                                }
-                            }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) Color.White else Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                         )
-                    },
-                    shape = CircleShape,
-                    color = Color.White,
-                    border = BorderStroke(3.dp, Color.White.copy(alpha = 0.45f)),
-                    modifier = Modifier.size(46.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (isCapturing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.Black
-                            )
-                        }
                     }
                 }
             }
@@ -691,9 +923,157 @@ private fun LiveCameraPreviewCard(
     }
 }
 
-/**
- * Full-screen dark ambient-blurred Caption & HD Preview modal matching Google Messages (`1000128045.mp4`).
- */
+@Composable
+private fun GalleryTile(
+    item: DeviceMediaItem,
+    selectedIndex: Int?,
+    onClick: () -> Unit
+) {
+    val isSelected = selectedIndex != null
+    val context = LocalContext.current
+    val insetPadding by animateDpAsState(
+        targetValue = if (isSelected) 6.dp else 0.dp,
+        animationSpec = GoogleMessagesMotion.snappySpring(),
+        label = "tileInset"
+    )
+    val tileCorner by animateDpAsState(
+        targetValue = if (isSelected) 12.dp else 2.dp,
+        animationSpec = GoogleMessagesMotion.snappySpring(),
+        label = "tileCorner"
+    )
+
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .background(Color(0xFF1D1E22))
+            .clickable(onClick = onClick)
+    ) {
+        if (item.isVideo) {
+            val videoThumb by produceState<Bitmap?>(
+                initialValue = VideoThumbCache.get(item.id),
+                key1 = item.id
+            ) {
+                if (value == null) {
+                    val decoded = withContext(Dispatchers.IO) {
+                        loadVideoThumbnailBitmap(context, item.id, item.uri)
+                    }
+                    if (decoded != null) {
+                        VideoThumbCache.put(item.id, decoded)
+                        value = decoded
+                    }
+                }
+            }
+            if (videoThumb != null) {
+                Image(
+                    bitmap = videoThumb!!.asImageBitmap(),
+                    contentDescription = "Video",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(insetPadding)
+                        .clip(RoundedCornerShape(tileCorner))
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF22242A)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.32f),
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+        } else {
+            AsyncImage(
+                model = item.uri,
+                contentDescription = "Photo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(insetPadding)
+                    .clip(RoundedCornerShape(tileCorner))
+            )
+        }
+
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.20f))
+            )
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .size(24.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.5.dp, Color.White)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = selectedIndex.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+        }
+
+        if (item.isVideo) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp),
+                shape = RoundedCornerShape(6.dp),
+                color = Color.Black.copy(alpha = 0.64f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = formatVideoDuration(item.durationMs),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun loadVideoThumbnailBitmap(context: Context, id: Long, uri: Uri): Bitmap? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val loaded = runCatching {
+            context.contentResolver.loadThumbnail(uri, Size(360, 360), null)
+        }.getOrNull()
+        if (loaded != null) return loaded
+    }
+    return runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrNull()
+}
+
 @Composable
 private fun MediaCaptionPreviewDialog(
     recipientName: String,
@@ -926,11 +1306,38 @@ private fun MediaCaptionPreviewDialog(
     }
 }
 
-private fun queryDeviceMedia(context: Context, filterTab: String): List<DeviceMediaEntry> {
-    val result = mutableListOf<DeviceMediaEntry>()
+private fun checkMediaReadPermission(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED)
+    } else {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
+}
+
+private fun requiredMediaPermissions(): Array<String> {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+    } else {
+        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+}
+
+private fun formatVideoDuration(durationMs: Long): String {
+    val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return "%d:%02d".format(Locale.US, mins, secs)
+}
+
+private fun loadDeviceMedia(context: Context, filterTab: String): List<DeviceMediaItem> {
+    val result = mutableListOf<DeviceMediaItem>()
     val projection = arrayOf(
         MediaStore.Files.FileColumns._ID,
         MediaStore.Files.FileColumns.MEDIA_TYPE,
+        MediaStore.Files.FileColumns.DATE_ADDED,
         MediaStore.Video.Media.DURATION
     )
     val selection = when (filterTab) {
@@ -948,12 +1355,14 @@ private fun queryDeviceMedia(context: Context, filterTab: String): List<DeviceMe
     }
     val collection = MediaStore.Files.getContentUri("external")
     val sortOrder = "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
+    val monthFmt = SimpleDateFormat("MMMM", Locale.getDefault())
     runCatching {
         context.contentResolver.query(collection, projection, selection, selectionArgs, sortOrder)?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
             val typeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+            val dateCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_ADDED)
             val durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
-            while (cursor.moveToNext() && result.size < 90) {
+            while (cursor.moveToNext() && result.size < 120) {
                 val id = cursor.getLong(idCol)
                 val mediaType = cursor.getInt(typeCol)
                 val isVid = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
@@ -962,8 +1371,19 @@ private fun queryDeviceMedia(context: Context, filterTab: String): List<DeviceMe
                     else MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                     id
                 )
+                val dateSec = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
                 val duration = if (isVid && durCol >= 0) cursor.getLong(durCol) else 0L
-                result.add(DeviceMediaEntry(id = id, uri = contentUri, isVideo = isVid, durationMs = duration))
+                val month = if (dateSec > 0L) monthFmt.format(Date(dateSec * 1000L)) else "Recent"
+                result.add(
+                    DeviceMediaItem(
+                        id = id,
+                        uri = contentUri,
+                        isVideo = isVid,
+                        durationMs = duration,
+                        dateAddedSec = dateSec,
+                        monthLabel = month
+                    )
+                )
             }
         }
     }

@@ -1,5 +1,9 @@
 package com.whatsfork.app.ui.screens
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -23,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -151,6 +156,13 @@ import com.whatsfork.app.ui.components.CascadingMessageContextMenu
 import com.whatsfork.app.ui.components.bouncyPress
 import com.whatsfork.app.ui.components.FloatingPillHeader
 import com.whatsfork.app.ui.components.InAppMediaPickerSheet
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.ui.platform.LocalUriHandler
+import com.whatsfork.app.ui.components.extractFirstUrl
+import com.whatsfork.app.ui.theme.GoogleMessagesMotion
 import com.whatsfork.app.ui.components.WhatsForkMessageBubble
 import com.whatsfork.app.ui.components.formatBubbleTime
 import com.whatsfork.app.ui.theme.LocalWhatsForkSemantics
@@ -454,10 +466,12 @@ fun ChatDetailScreen(
                         val latestOutgoingIdx = remember(newestFirst) {
                             newestFirst.indexOfFirst { it.fromMe && !it.isUnsupportedCall }
                         }
+                        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        val composerExtraBottom = if (replyingToMsg != null || editingMsg != null) 146.dp else 94.dp
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             reverseLayout = true,
-                            contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp)
+                            contentPadding = PaddingValues(top = 12.dp, bottom = navBarBottom + composerExtraBottom)
                         ) {
                             itemsIndexed(newestFirst, key = { _, m -> m.clientMsgId }) { index, msg ->
                                 // Auto-download visible incoming photos so chats feel like Google Photos
@@ -544,8 +558,8 @@ fun ChatDetailScreen(
                                                     onDragEnd = {
                                                         val shouldReply = swipeOffset.value >= triggerPx
                                                         triggeredHaptic = false
-                                                        swipeScope.launch { swipeOffset.animateTo(0f) }
-                                                        sharedRevealScope.launch { timestampRevealOffset.animateTo(0f) }
+                                                        swipeScope.launch { swipeOffset.animateTo(0f, GoogleMessagesMotion.snappySpring()) }
+                                                        sharedRevealScope.launch { timestampRevealOffset.animateTo(0f, GoogleMessagesMotion.snappySpring()) }
                                                         if (shouldReply && !msg.isDeleted) {
                                                             editingMsg = null
                                                             replyingToMsg = msg
@@ -555,8 +569,8 @@ fun ChatDetailScreen(
                                                     },
                                                     onDragCancel = {
                                                         triggeredHaptic = false
-                                                        swipeScope.launch { swipeOffset.animateTo(0f) }
-                                                        sharedRevealScope.launch { timestampRevealOffset.animateTo(0f) }
+                                                        swipeScope.launch { swipeOffset.animateTo(0f, GoogleMessagesMotion.snappySpring()) }
+                                                        sharedRevealScope.launch { timestampRevealOffset.animateTo(0f, GoogleMessagesMotion.snappySpring()) }
                                                     },
                                                     onHorizontalDrag = { _, dragAmount ->
                                                         if (dragAmount < 0f && swipeOffset.value <= 1f || timestampRevealOffset.value < -1f) {
@@ -638,7 +652,8 @@ fun ChatDetailScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .graphicsLayer {
-                                                    translationX = swipeOffset.value + timestampRevealOffset.value
+                                                    val safeLeftShift = if (msg.fromMe) timestampRevealOffset.value else 0f
+                                                    translationX = swipeOffset.value + safeLeftShift
                                                 }
                                         ) {
                                             WhatsForkMessageBubble(
@@ -691,9 +706,9 @@ fun ChatDetailScreen(
                                 Brush.verticalGradient(
                                     colorStops = arrayOf(
                                         0.0f to Color.Transparent,
-                                        0.32f to vignetteBase.copy(alpha = if (hasWallpaper) 0.48f else 0.72f),
-                                        0.72f to vignetteBase.copy(alpha = if (hasWallpaper) 0.78f else 0.94f),
-                                        1.0f to vignetteBase.copy(alpha = if (hasWallpaper) 0.88f else 1.0f)
+                                        0.35f to vignetteBase.copy(alpha = if (hasWallpaper) 0.40f else 0.58f),
+                                        0.74f to vignetteBase.copy(alpha = if (hasWallpaper) 0.72f else 0.84f),
+                                        1.0f to vignetteBase.copy(alpha = if (hasWallpaper) 0.84f else 0.92f)
                                     )
                                 )
                             )
@@ -778,7 +793,11 @@ fun ChatDetailScreen(
                                             replyingToMsg != null -> if (replyingToMsg?.fromMe == true) {
                                                 "You"
                                             } else {
-                                                replyingToMsg?.senderName ?: "Reply"
+                                                ContactPhoneFormatter.formatChatTitle(
+                                                    replyingToMsg?.senderName.orEmpty(),
+                                                    replyingToMsg?.senderJid ?: chat?.jid.orEmpty(),
+                                                    chat?.phoneNumber.orEmpty()
+                                                )
                                             }
                                             else -> null
                                         }
@@ -1015,15 +1034,28 @@ fun ChatDetailScreen(
             val msgStarKey = msg.serverMsgId ?: msg.clientMsgId
             val isStarred = msgStarKey in starredMessageIds
             val isPoll = msg.mediaType == "poll" && !msg.isDeleted
+            val uriHandler = LocalUriHandler.current
+            val primaryUrl = remember(msg.body) { extractFirstUrl(msg.body) }
             CascadingMessageContextMenu(
                 caption = msg.body.ifBlank { msg.mediaLabel ?: msg.fileName ?: "Message" },
                 fromMe = msg.fromMe,
                 timestampLabel = formatBubbleTime(msg.timestampMs),
+                showPreviewPill = msg.mediaType == null,
+                primaryUrl = primaryUrl,
                 canEdit = msg.fromMe && !msg.isDeleted && msg.mediaType == null,
                 canRevoke = msg.fromMe && !msg.isDeleted,
                 isStarred = isStarred,
                 canVotePoll = isPoll,
                 onDismiss = { selectedContextMsg = null },
+                onOpenLink = { url ->
+                    runCatching { uriHandler.openUri(url) }
+                        .onFailure { Toast.makeText(context, "Couldn't open link", Toast.LENGTH_SHORT).show() }
+                },
+                onCopyLink = { url ->
+                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                        ?.setPrimaryClip(ClipData.newPlainText("link", url))
+                    Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                },
                 onReply = {
                     editingMsg = null
                     replyingToMsg = msg
@@ -1438,41 +1470,116 @@ fun MediaViewerOverlay(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.surface
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (mediaPath != null) {
-                AsyncImage(
-                    model = File(mediaPath),
-                    contentDescription = label,
-                    modifier = Modifier.fillMaxSize()
+    var showChrome by remember { mutableStateOf(true) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
+    val enterAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(Unit) {
+        enterAnim.animateTo(1f, animationSpec = GoogleMessagesMotion.enterSpec(300))
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { showChrome = !showChrome },
+                    onDoubleTap = {
+                        if (zoomScale > 1.1f) {
+                            zoomScale = 1f
+                            panX = 0f
+                            panY = 0f
+                        } else {
+                            zoomScale = 2.4f
+                        }
+                    }
                 )
-            } else {
+            }
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                    zoomScale = nextScale
+                    if (nextScale > 1f) {
+                        panX += pan.x
+                        panY += pan.y
+                    } else {
+                        panX = 0f
+                        panY = 0f
+                    }
+                }
+            }
+    ) {
+        if (mediaPath != null) {
+            AsyncImage(
+                model = File(mediaPath),
+                contentDescription = label,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val sVal = (0.88f + 0.12f * enterAnim.value) * zoomScale
+                        scaleX = sVal
+                        scaleY = sVal
+                        translationX = panX
+                        translationY = panY
+                        alpha = enterAnim.value
+                    }
+            )
+        } else {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(GoogleMessagesMotion.fadeEnterSpec(180)),
+            exit = fadeOut(GoogleMessagesMotion.fadeExitSpec(140)),
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White
+                    )
+                }
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.align(Alignment.Center)
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-            }
-            FloatingPillHeader(
-                title = label,
-                leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
-                onLeadingClick = onBack,
-                trailingContent = {
-                    if (!mediaPath.isNullOrBlank() && onSaveToGallery != null) {
-                        IconButton(onClick = { onSaveToGallery(mediaPath) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = "Save to gallery",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                if (!mediaPath.isNullOrBlank() && onSaveToGallery != null) {
+                    IconButton(onClick = { onSaveToGallery(mediaPath) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Save to gallery",
+                            tint = Color.White
+                        )
                     }
-                },
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
+                }
+            }
         }
     }
 }

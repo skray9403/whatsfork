@@ -31,6 +31,8 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -52,6 +54,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.whatsfork.app.ui.theme.GoogleMessagesMotion
 import com.whatsfork.app.ui.theme.LocalReducedMotion
 import com.whatsfork.app.ui.theme.WhatsForkRadii
 import kotlinx.coroutines.delay
@@ -70,11 +73,15 @@ fun CascadingMessageContextMenu(
     caption: String,
     fromMe: Boolean = true,
     timestampLabel: String = "",
+    showPreviewPill: Boolean = true,
+    primaryUrl: String? = null,
     canEdit: Boolean = false,
     canRevoke: Boolean = false,
     isStarred: Boolean = false,
     canVotePoll: Boolean = false,
     onDismiss: () -> Unit,
+    onOpenLink: ((String) -> Unit)? = null,
+    onCopyLink: ((String) -> Unit)? = null,
     onReply: () -> Unit = {},
     onEdit: () -> Unit = {},
     onToggleStar: (() -> Unit)? = null,
@@ -96,16 +103,13 @@ fun CascadingMessageContextMenu(
         if (!reducedMotion) {
             pillScale.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
+                animationSpec = GoogleMessagesMotion.snappySpring()
             )
         }
     }
     LaunchedEffect(Unit) {
         if (!reducedMotion) {
-            overlayAlpha.animateTo(1f, animationSpec = tween(durationMillis = 150))
+            overlayAlpha.animateTo(1f, animationSpec = GoogleMessagesMotion.fadeEnterSpec(160))
         }
     }
 
@@ -207,33 +211,37 @@ fun CascadingMessageContextMenu(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            val shouldRenderPreview = showPreviewPill &&
+                caption.isNotBlank() &&
+                !(caption.startsWith("[") && caption.endsWith("]") && caption.length <= 28)
 
-            // 2. Highlighted sharp message bubble preview (matches 1000126106.png)
-            Surface(
-                modifier = Modifier
-                    .widthIn(min = 64.dp, max = 304.dp)
-                    .graphicsLayer { alpha = overlayAlpha.value },
-                shape = RoundedCornerShape(WhatsForkRadii.BubbleOuter),
-                color = if (fromMe) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-                contentColor = if (fromMe) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                shadowElevation = 4.dp
-            ) {
-                Text(
-                    text = caption.ifBlank { "Message" },
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
+            if (shouldRenderPreview) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    modifier = Modifier
+                        .widthIn(min = 64.dp, max = 304.dp)
+                        .graphicsLayer { alpha = overlayAlpha.value },
+                    shape = RoundedCornerShape(WhatsForkRadii.BubbleOuter),
+                    color = if (fromMe) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = if (fromMe) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    shadowElevation = 4.dp
+                ) {
+                    Text(
+                        text = caption,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
             }
 
             Spacer(Modifier.height(10.dp))
@@ -252,6 +260,26 @@ fun CascadingMessageContextMenu(
                 shadowElevation = 8.dp
             ) {
                 Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    if (!primaryUrl.isNullOrBlank() && onOpenLink != null) {
+                        ContextMenuRow(
+                            icon = Icons.Rounded.OpenInNew,
+                            label = "Open link",
+                            onClick = {
+                                onOpenLink(primaryUrl)
+                                onDismiss()
+                            }
+                        )
+                    }
+                    if (!primaryUrl.isNullOrBlank() && onCopyLink != null) {
+                        ContextMenuRow(
+                            icon = Icons.Rounded.Link,
+                            label = "Copy link",
+                            onClick = {
+                                onCopyLink(primaryUrl)
+                                onDismiss()
+                            }
+                        )
+                    }
                     ContextMenuRow(
                         icon = Icons.AutoMirrored.Rounded.Reply,
                         label = "Reply",

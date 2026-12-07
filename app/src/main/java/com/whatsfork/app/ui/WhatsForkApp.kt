@@ -15,6 +15,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import com.whatsfork.app.ui.theme.GoogleMessagesMotion
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -366,13 +369,20 @@ fun WhatsForkApp(
                                     initialState is AppRoute.Status ||
                                     initialState is AppRoute.Settings
                                 if (enteringRoot && leavingRoot) {
-                                    fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                                    fadeIn(GoogleMessagesMotion.fadeEnterSpec(180)) togetherWith
+                                        fadeOut(GoogleMessagesMotion.fadeExitSpec(120))
                                 } else if (!enteringRoot) {
-                                    (slideInHorizontally(tween(240)) { it / 5 } + fadeIn(tween(200))) togetherWith
-                                        (slideOutHorizontally(tween(240)) { -it / 10 } + fadeOut(tween(140)))
+                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(340)) { (it * 0.18f).toInt() } +
+                                        scaleIn(GoogleMessagesMotion.enterSpec(340), initialScale = 0.96f) +
+                                        fadeIn(GoogleMessagesMotion.fadeEnterSpec(220))) togetherWith
+                                        (slideOutHorizontally(GoogleMessagesMotion.enterSpec(340)) { -(it * 0.08f).toInt() } +
+                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(150)))
                                 } else {
-                                    (slideInHorizontally(tween(240)) { -it / 10 } + fadeIn(tween(200))) togetherWith
-                                        (slideOutHorizontally(tween(240)) { it / 5 } + fadeOut(tween(140)))
+                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(320)) { -(it * 0.08f).toInt() } +
+                                        scaleIn(GoogleMessagesMotion.enterSpec(320), initialScale = 0.97f) +
+                                        fadeIn(GoogleMessagesMotion.fadeEnterSpec(200))) togetherWith
+                                        (slideOutHorizontally(GoogleMessagesMotion.exitSpec(220)) { (it * 0.18f).toInt() } +
+                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(140)))
                                 }
                             },
                             label = "whatsforkRouteTransition"
@@ -991,12 +1001,32 @@ fun WhatsForkApp(
                                     }
                                 )
                             }
-                            is AppRoute.StatusViewer -> StatusViewerOverlay(
-                                status = route.status,
-                                imagePath = app.syncRepository.statusImageFile(route.status.id)?.absolutePath,
-                                onEnsureMedia = {
-                                    app.syncRepository.ensureStatusMediaDownloaded(route.status.id)?.absolutePath
-                                },
+                            is AppRoute.StatusViewer -> {
+                                val authorKey = when {
+                                    route.status.isMine -> "me"
+                                    route.status.authorName.isNotBlank() && !route.status.authorName.startsWith("+") ->
+                                        "name:${route.status.authorName.trim().lowercase(java.util.Locale.US)}"
+                                    else -> "jid:${route.status.authorJid.substringBefore('@')}"
+                                }
+                                val authorBundle = remember(statuses, authorKey) {
+                                    statuses.filter { st ->
+                                        val k = when {
+                                            st.isMine -> "me"
+                                            st.authorName.isNotBlank() && !st.authorName.startsWith("+") ->
+                                                "name:${st.authorName.trim().lowercase(java.util.Locale.US)}"
+                                            else -> "jid:${st.authorJid.substringBefore('@')}"
+                                        }
+                                        k == authorKey
+                                    }.sortedBy { it.timestampMs }.ifEmpty { listOf(route.status) }
+                                }
+                                StatusViewerOverlay(
+                                    status = route.status,
+                                    bundledStatuses = authorBundle,
+                                    resolveLocalPath = { sid -> app.syncRepository.statusImageFile(sid)?.absolutePath },
+                                    imagePath = app.syncRepository.statusImageFile(route.status.id)?.absolutePath,
+                                    onEnsureMedia = { sid ->
+                                        app.syncRepository.ensureStatusMediaDownloaded(sid)?.absolutePath
+                                    },
                                 onSaveToGallery = { path ->
                                     val file = File(path)
                                     val ext = file.extension.lowercase()
@@ -1026,18 +1056,19 @@ fun WhatsForkApp(
                                         Toast.makeText(context, "No video player found", Toast.LENGTH_SHORT).show()
                                     }
                                 },
-                                onDelete = if (route.status.isMine) {
-                                    {
-                                        scope.launch {
-                                            val res = app.syncRepository.revokeStatus(route.status.id)
-                                            val msg = if (res.isSuccess) "Status deleted" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
-                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    onDelete = if (route.status.isMine) {
+                                        { sid ->
+                                            scope.launch {
+                                                val res = app.syncRepository.revokeStatus(sid)
+                                                val msg = if (res.isSuccess) "Status deleted" else "Failed: ${res.exceptionOrNull()?.message ?: "error"}"
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            }
+                                            if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
                                         }
-                                        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-                                    }
-                                } else null,
-                                onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
-                            )
+                                    } else null,
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                            }
                             AppRoute.StatusComposer -> StatusComposerScreen(
                                 onPostTextStatus = { text ->
                                     scope.launch {

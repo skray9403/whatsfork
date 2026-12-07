@@ -3,6 +3,7 @@ package com.whatsfork.app.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,19 +43,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -539,13 +546,44 @@ fun WhatsForkMessageBubble(
                     val formattedBody = remember(message.body, linkColor) {
                         buildWhatsAppFormattedText(message.body, linkColor)
                     }
+                    val uriHandler = LocalUriHandler.current
+                    var textLayoutResult by remember(message.clientMsgId, message.body) {
+                        mutableStateOf<TextLayoutResult?>(null)
+                    }
                     Text(
                         text = formattedBody,
                         style = MaterialTheme.typography.bodyLarge.copy(color = contentColor),
-                        modifier = Modifier.padding(
-                            horizontal = if (isVisualMedia) 14.dp else 0.dp,
-                            vertical = if (isVisualMedia) 9.dp else 0.dp
-                        )
+                        onTextLayout = { textLayoutResult = it },
+                        modifier = Modifier
+                            .padding(
+                                horizontal = if (isVisualMedia) 14.dp else 0.dp,
+                                vertical = if (isVisualMedia) 9.dp else 0.dp
+                            )
+                            .pointerInput(formattedBody, message.clientMsgId) {
+                                detectTapGestures(
+                                    onTap = { pos ->
+                                        val offset = textLayoutResult?.getOffsetForPosition(pos)
+                                        val url = offset?.let { off ->
+                                            formattedBody.getStringAnnotations(tag = "URL", start = off, end = off)
+                                                .firstOrNull()?.item
+                                        }
+                                        if (url != null) {
+                                            runCatching { uriHandler.openUri(url) }
+                                        } else {
+                                            when {
+                                                message.isUndecryptable -> onUndecryptableTap()
+                                                message.outboxStatus == OutboxStatus.FAILED -> onFailedTap()
+                                                hasMedia -> onMediaTap()
+                                                else -> onBubbleTapOrLongPress()
+                                            }
+                                        }
+                                    },
+                                    onLongPress = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onBubbleTapOrLongPress()
+                                    }
+                                )
+                            }
                     )
                 }
 
@@ -650,12 +688,10 @@ fun buildWhatsAppFormattedText(raw: String, linkColor: Color): AnnotatedString {
     val matches = RichTokenRegex.findAll(raw).toList()
     if (matches.isEmpty()) return AnnotatedString(raw)
 
-    val linkStyle = TextLinkStyles(
-        style = SpanStyle(
-            color = linkColor,
-            textDecoration = TextDecoration.Underline,
-            fontWeight = FontWeight.Medium
-        )
+    val linkSpanStyle = SpanStyle(
+        color = linkColor,
+        textDecoration = TextDecoration.Underline,
+        fontWeight = FontWeight.Medium
     )
 
     return buildAnnotatedString {
@@ -674,14 +710,18 @@ fun buildWhatsAppFormattedText(raw: String, linkColor: Color): AnnotatedString {
                     val href = if (display.startsWith("http://", ignoreCase = true) ||
                         display.startsWith("https://", ignoreCase = true)
                     ) display else "https://$display"
-                    pushLink(LinkAnnotation.Url(url = href, styles = linkStyle))
+                    pushStringAnnotation(tag = "URL", annotation = href)
+                    pushStyle(linkSpanStyle)
                     append(display)
+                    pop()
                     pop()
                     if (trailingLen > 0) append(token.substring(display.length))
                 }
                 m.groups["email"] != null -> {
-                    pushLink(LinkAnnotation.Url(url = "mailto:$token", styles = linkStyle))
+                    pushStringAnnotation(tag = "URL", annotation = "mailto:$token")
+                    pushStyle(linkSpanStyle)
                     append(token)
+                    pop()
                     pop()
                 }
                 m.groups["bold"] != null -> {
@@ -721,4 +761,13 @@ private fun formatFileSize(bytes: Long): String = when {
 internal fun formatBubbleTime(timestampMs: Long): String {
     if (timestampMs <= 0L) return ""
     return SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestampMs)).lowercase(Locale.getDefault())
+}
+
+fun extractFirstUrl(raw: String): String? {
+    if (raw.isBlank()) return null
+    val match = RichTokenRegex.findAll(raw).firstOrNull { it.groups["url"] != null } ?: return null
+    val display = match.value.trimEnd('.', ',', ';', '!', '?')
+    return if (display.startsWith("http://", ignoreCase = true) ||
+        display.startsWith("https://", ignoreCase = true)
+    ) display else "https://$display"
 }
