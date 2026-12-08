@@ -923,6 +923,16 @@ fun ChatRow(
     val formattedTitle = remember(chat.displayName, chat.jid, chat.phoneNumber) {
         ContactPhoneFormatter.formatChatTitle(chat.displayName, chat.jid, chat.phoneNumber)
     }
+    val isUnsavedNumber = remember(chat.isGroup, chat.displayName, formattedTitle) {
+        !chat.isGroup && (
+            chat.displayName.isBlank() ||
+            chat.displayName.startsWith("+") ||
+            chat.displayName.startsWith("WhatsApp User", ignoreCase = true) ||
+            ContactPhoneFormatter.isUnformattedNumericName(chat.displayName) ||
+            formattedTitle.startsWith("+") ||
+            formattedTitle.startsWith("WhatsApp User", ignoreCase = true)
+        )
+    }
     val previewInfo = remember(chat.lastMessagePreview) {
         parsePreviewIconAndText(chat.lastMessagePreview)
     }
@@ -930,8 +940,10 @@ fun ChatRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = if (isSelected) 8.dp else 0.dp, vertical = if (isSelected) 2.dp else 0.dp)
+            .clip(if (isSelected) RoundedCornerShape(28.dp) else RoundedCornerShape(0.dp))
             .background(
-                if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh
                 else Color.Transparent
             )
             .bouncyPress(0.985f)
@@ -941,26 +953,30 @@ fun ChatRow(
                 onLongClick = onLongClick
             )
             .heightIn(min = 68.dp)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = if (isSelected) 10.dp else 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
             modifier = Modifier
-                .size(42.dp)
+                .size(44.dp)
                 .clip(CircleShape)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onAvatarLongClick ?: onLongClick
                 ),
             shape = CircleShape,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else avatarBg
+            color = when {
+                isSelected -> MaterialTheme.colorScheme.primaryContainer
+                isUnsavedNumber && avatarPath.isNullOrBlank() -> MaterialTheme.colorScheme.surfaceContainerHighest
+                else -> avatarBg
+            }
         ) {
             Box(contentAlignment = Alignment.Center) {
                 when {
                     isSelected -> Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = "Selected",
-                        tint = MaterialTheme.colorScheme.onPrimary,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(22.dp)
                     )
                     !avatarPath.isNullOrBlank() -> AsyncImage(
@@ -975,6 +991,12 @@ fun ChatRow(
                         tint = avatarFg,
                         modifier = Modifier.size(21.dp)
                     )
+                    isUnsavedNumber -> Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = "Unsaved number",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
+                    )
                     formattedTitle.firstOrNull()?.isLetter() == true -> Text(
                         text = formattedTitle.take(1).uppercase(),
                         style = MaterialTheme.typography.titleMedium,
@@ -984,8 +1006,8 @@ fun ChatRow(
                     else -> Icon(
                         imageVector = Icons.Rounded.Person,
                         contentDescription = null,
-                        tint = avatarFg,
-                        modifier = Modifier.size(22.dp)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }

@@ -87,6 +87,11 @@ pub fn unwrap_message<'a>(mut msg: &'a wa::Message) -> &'a wa::Message {
                 msg.spoiler_message
                     .as_option()
                     .and_then(|f| f.message.as_option())
+            })
+            .or_else(|| {
+                msg.device_sent_message
+                    .as_option()
+                    .and_then(|f| f.message.as_option())
             });
         match next {
             Some(inner) => msg = inner,
@@ -332,6 +337,54 @@ pub fn extract_message(msg: &wa::Message) -> ExtractedMessage {
         if let Some(ctx) = lst.context_info.as_option() {
             out.reply_to_msg_id = ctx.stanza_id.clone();
         }
+        if !out.text.is_empty() {
+            return out;
+        }
+    }
+
+    if let Some(ord) = msg.order_message.as_option() {
+        out.text = join_non_empty([ord.order_title.as_deref(), ord.message.as_deref()]);
+        if out.text.is_empty() {
+            out.text = "Order message".to_string();
+        }
+        return out;
+    }
+
+    if let Some(prod) = msg.product_message.as_option() {
+        out.text = join_non_empty([prod.body.as_deref(), prod.footer.as_deref()]);
+        if out.text.is_empty() {
+            out.text = "Product message".to_string();
+        }
+        return out;
+    }
+
+    if let Some(br) = msg.buttons_response_message.as_option() {
+        out.text = match br.response.as_ref() {
+            Some(wa::message::buttons_response_message::Response::SelectedDisplayText(t))
+                if !t.trim().is_empty() =>
+            {
+                t.trim().to_string()
+            }
+            _ => br.selected_button_id.clone().unwrap_or_default(),
+        };
+        if !out.text.is_empty() {
+            return out;
+        }
+    }
+
+    if let Some(tbr) = msg.template_button_reply_message.as_option() {
+        out.text = tbr
+            .selected_display_text
+            .clone()
+            .or_else(|| tbr.selected_id.clone())
+            .unwrap_or_default();
+        if !out.text.is_empty() {
+            return out;
+        }
+    }
+
+    if let Some(lr) = msg.list_response_message.as_option() {
+        out.text = join_non_empty([lr.title.as_deref(), lr.description.as_deref()]);
         if !out.text.is_empty() {
             return out;
         }

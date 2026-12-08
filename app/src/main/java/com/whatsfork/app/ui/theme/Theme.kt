@@ -35,17 +35,10 @@ fun WhatsForkTheme(
     val colorScheme = when {
         themeMode == ThemeMode.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (useDark) {
-                val dyn = dynamicDarkColorScheme(context)
-                // Keep crisp separation between top bar (surfaceContainer), main sheet (surfaceContainerLowest),
-                // and cards (surfaceContainerLow / High) without dropping to pure black.
-                dyn.copy(
-                    background = dyn.surface,
-                    surface = dyn.surface,
-                    surfaceContainer = dyn.surfaceContainerLow,
-                    surfaceContainerLowest = dyn.surfaceContainer,
-                    surfaceContainerLow = dyn.surfaceContainerHigh,
-                    surfaceContainerHigh = dyn.surfaceContainerHighest
-                )
+                // True Google Messages Android 15/16 dark surface ladder:
+                // slightly lighter charcoal top bar (`surfaceContainer`) framing a deep near-black
+                // conversation/list sheet (`surfaceContainerLowest`).
+                dynamicDarkColorScheme(context)
             } else {
                 dynamicLightColorScheme(context)
             }

@@ -72,6 +72,9 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE chatJid = :chatJid ORDER BY timestampMs DESC")
     fun observeMessagesForChat(chatJid: String): Flow<List<MessageEntity>>
 
+    @Query("SELECT * FROM messages WHERE chatJid IN (:chatJids) ORDER BY timestampMs DESC")
+    fun observeMessagesForChats(chatJids: List<String>): Flow<List<MessageEntity>>
+
     @Query("SELECT * FROM messages WHERE chatJid = :chatJid ORDER BY timestampMs DESC")
     suspend fun getMessagesForChatOnce(chatJid: String): List<MessageEntity>
 
@@ -182,6 +185,9 @@ interface LidMappingDao {
 
     @Query("SELECT phoneJid FROM lid_mappings WHERE lidJid = :lidJid LIMIT 1")
     suspend fun resolvePhoneJid(lidJid: String): String?
+
+    @Query("SELECT lidJid FROM lid_mappings WHERE phoneJid = :phoneJid")
+    suspend fun resolveLidJids(phoneJid: String): List<String>
 
     @Query("DELETE FROM lid_mappings")
     suspend fun deleteAll()

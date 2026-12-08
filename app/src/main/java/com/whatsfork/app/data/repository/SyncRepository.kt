@@ -37,6 +37,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -150,8 +152,29 @@ class SyncRepository(
         bridge.connect(signalStoreFile().absolutePath)
     }
 
-    fun observeMessages(chatJid: String): Flow<List<MessageEntity>> =
-        db.messageDao().observeMessagesForChat(chatJid)
+    fun observeMessages(chatJid: String): Flow<List<MessageEntity>> = flow {
+        val jids = linkedSetOf(chatJid)
+        withContext(Dispatchers.IO) {
+            if (chatJid.endsWith("@lid")) {
+                db.lidMappingDao().resolvePhoneJid(chatJid)?.let { pn ->
+                    if (pn.isNotBlank()) {
+                        jids.add(pn)
+                        jids.addAll(db.lidMappingDao().resolveLidJids(pn))
+                    }
+                }
+            } else if (chatJid.endsWith("@s.whatsapp.net")) {
+                jids.addAll(db.lidMappingDao().resolveLidJids(chatJid))
+            }
+            val chat = db.chatDao().getChat(chatJid)
+            val phoneDigits = chat?.phoneNumber?.filter { it.isDigit() }.orEmpty()
+            if (phoneDigits.length >= 7) {
+                val pnJid = "$phoneDigits@s.whatsapp.net"
+                jids.add(pnJid)
+                jids.addAll(db.lidMappingDao().resolveLidJids(pnJid))
+            }
+        }
+        emitAll(db.messageDao().observeMessagesForChats(jids.toList()))
+    }
 
     fun observeChat(chatJid: String): Flow<ChatEntity?> =
         db.chatDao().observeChat(chatJid)

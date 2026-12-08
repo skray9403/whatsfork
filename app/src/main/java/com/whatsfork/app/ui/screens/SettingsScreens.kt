@@ -4,7 +4,8 @@ import androidx.compose.material3.IconButton
 
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.layout.navigationBars
 import android.Manifest
@@ -192,6 +193,11 @@ fun SettingsRoot(
                 onMarkAllRead()
                 Toast.makeText(context, "All chats marked as read", Toast.LENGTH_SHORT).show()
             }
+        ),
+        SettingsHubEntry(
+            title = "Sync device contacts",
+            icon = Icons.Outlined.Sync,
+            onClick = triggerContactSync
         )
     )
 
@@ -237,17 +243,20 @@ fun SettingsRoot(
         )
     )
 
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val settingsBg = if (isDark) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer
+    val settingsCardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLowest
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .nestedScroll(scrollBehavior.nestedScrollConnection)
+            .background(settingsBg)
     ) {
-        LargeTopAppBar(
+        TopAppBar(
             title = {
                 Text(
                     text = "Settings",
+                    style = MaterialTheme.typography.titleLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -261,35 +270,34 @@ fun SettingsRoot(
                     )
                 }
             },
-            colors = TopAppBarDefaults.largeTopAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
-            ),
-            scrollBehavior = scrollBehavior
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = settingsBg,
+                scrolledContainerColor = settingsBg
+            )
         )
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = navBottom + 32.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = navBottom + 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Crisp Google Messages-style Hero Profile Card
+            // Compact Google Messages-style Profile row
             item(key = "hero_profile") {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .bouncyPress(0.98f),
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    color = settingsCardBg,
                     onClick = { onOpenSubRoute(SettingsSubRoute.PROFILE) }
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(modifier = Modifier.size(60.dp)) {
+                        Box(modifier = Modifier.size(48.dp)) {
                             Surface(
                                 modifier = Modifier.fillMaxSize(),
                                 shape = CircleShape,
@@ -356,40 +364,6 @@ fun SettingsRoot(
                 }
             }
 
-            // Full-rounded Sync Device Contacts action card
-            item(key = "sync_contacts_card") {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bouncyPress(0.98f),
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    onClick = triggerContactSync
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 54.dp)
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Sync,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(16.dp))
-                        Text(
-                            text = "Sync device contacts",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Normal,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-
             // Segmented Stack 1: Quick Hub Actions (Archived + Mark all as read)
             item(key = "hub_quick_stack") {
                 SettingsSegmentedStack(entries = quickEntries)
@@ -410,6 +384,8 @@ fun SettingsRoot(
 
 @Composable
 private fun SettingsSegmentedStack(entries: List<SettingsHubEntry>) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLowest
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         entries.forEachIndexed { index, entry ->
             Surface(
@@ -417,7 +393,7 @@ private fun SettingsSegmentedStack(entries: List<SettingsHubEntry>) {
                     .fillMaxWidth()
                     .bouncyPress(0.985f),
                 shape = segmentedCardShape(index, entries.size),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                color = cardBg,
                 onClick = entry.onClick
             ) {
                 Row(
