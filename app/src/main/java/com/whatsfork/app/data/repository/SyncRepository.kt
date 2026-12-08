@@ -1590,7 +1590,93 @@ class SyncRepository(
                 }
             }
         }
-        resolvedCount
+        resolvedCount + mergeDuplicateLidChatsAndFixPreviews()
+    }
+
+    /**
+     * Merges duplicate `@lid` chats into their canonical `@s.whatsapp.net` thread when both exist
+     * in Room (reassigning messages without changing schema), and backfills stale `"Synced chat"`
+     * previews from the latest real message in Room.
+     */
+    suspend fun mergeDuplicateLidChatsAndFixPreviews(): Int = withContext(Dispatchers.IO) {
+        val allChats = db.chatDao().getAllChatsOnce()
+        val byJid = allChats.associateBy { it.jid }.toMutableMap()
+        val pnByDigits = mutableMapOf<String, ChatEntity>()
+        allChats.filter { it.jid.endsWith("@s.whatsapp.net") }.forEach { chat ->
+            val digits = ContactPhoneFormatter.extractDigits(chat.jid)
+            if (digits.length >= 10) {
+                pnByDigits[digits] = chat
+                pnByDigits[digits.takeLast(10)] = chat
+            }
+        }
+
+        var mergedOrFixed = 0
+        val lidChats = allChats.filter { it.jid.endsWith("@lid") && !it.isGroup }
+        for (lidChat in lidChats) {
+            val mappedPnJid = db.lidMappingDao().resolvePhoneJid(lidChat.jid)
+            val pnCandidate = mappedPnJid?.let { byJid[it] }
+                ?: ContactPhoneFormatter.extractDigits(lidChat.phoneNumber)
+                    .takeIf { it.length >= 10 }
+                    ?.let { digits -> pnByDigits[digits] ?: pnByDigits[digits.takeLast(10)] }
+
+            if (pnCandidate != null && pnCandidate.jid != lidChat.jid) {
+                // Reassign all messages from the @lid thread into the canonical @s.whatsapp.net thread
+                db.messageDao().reassignChatJid(lidChat.jid, pnCandidate.jid)
+                val newerIsLid = lidChat.lastMessageTimestampMs > pnCandidate.lastMessageTimestampMs
+                val pnPreviewValid = pnCandidate.lastMessagePreview.isNotBlank() &&
+                    pnCandidate.lastMessagePreview != "Synced chat"
+                val lidPreviewValid = lidChat.lastMessagePreview.isNotBlank() &&
+                    lidChat.lastMessagePreview != "Synced chat"
+                val bestPreview = when {
+                    newerIsLid && lidPreviewValid -> lidChat.lastMessagePreview
+                    pnPreviewValid -> pnCandidate.lastMessagePreview
+                    lidPreviewValid -> lidChat.lastMessagePreview
+                    else -> pnCandidate.lastMessagePreview
+                }
+                val bestName = when {
+                    !pnCandidate.displayName.startsWith("WhatsApp User", ignoreCase = true) &&
+                        !ContactPhoneFormatter.isUnformattedNumericName(pnCandidate.displayName) -> pnCandidate.displayName
+                    !lidChat.displayName.startsWith("WhatsApp User", ignoreCase = true) &&
+                        !ContactPhoneFormatter.isUnformattedNumericName(lidChat.displayName) -> lidChat.displayName
+                    else -> pnCandidate.displayName
+                }
+                val merged = pnCandidate.copy(
+                    displayName = bestName,
+                    lastMessagePreview = bestPreview,
+                    lastMessageTimestampMs = maxOf(pnCandidate.lastMessageTimestampMs, lidChat.lastMessageTimestampMs),
+                    unreadCount = maxOf(pnCandidate.unreadCount, lidChat.unreadCount),
+                    isPinned = pnCandidate.isPinned || lidChat.isPinned
+                )
+                db.chatDao().upsertChats(listOf(merged))
+                db.chatDao().deleteChats(listOf(lidChat.jid))
+                byJid[pnCandidate.jid] = merged
+                byJid.remove(lidChat.jid)
+                mergedOrFixed++
+            }
+        }
+
+        // Backfill any remaining "Synced chat" or blank previews from the latest real Room message
+        for (chat in byJid.values) {
+            if (chat.lastMessagePreview.isBlank() || chat.lastMessagePreview == "Synced chat") {
+                val latest = db.messageDao().getLatestMessageForChat(chat.jid) ?: continue
+                val realPreview = latest.body.trim().ifBlank {
+                    latest.mediaLabel?.takeIf { it.isNotBlank() }
+                        ?: formatMediaLabel(latest.mediaType, latest.fileName).orEmpty()
+                }
+                if (realPreview.isNotBlank() && realPreview != "Synced chat") {
+                    db.chatDao().upsertChats(
+                        listOf(
+                            chat.copy(
+                                lastMessagePreview = realPreview,
+                                lastMessageTimestampMs = maxOf(chat.lastMessageTimestampMs, latest.timestampMs)
+                            )
+                        )
+                    )
+                    mergedOrFixed++
+                }
+            }
+        }
+        mergedOrFixed
     }
 
     suspend fun downloadMedia(msg: MessageEntity): Result<File> = withContext(Dispatchers.IO) {

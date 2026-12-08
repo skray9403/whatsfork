@@ -143,6 +143,7 @@ import coil3.compose.AsyncImage
 import com.whatsfork.app.data.preferences.DisappearingTimer
 import com.whatsfork.app.data.preferences.MediaVisibilityOption
 import com.whatsfork.app.util.ContactPhoneFormatter
+import com.whatsfork.app.util.FastTimeFormatter
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
@@ -349,7 +350,7 @@ fun ChatDetailScreen(
                 typingState != null -> "typing…"
                 presence?.available == true -> "online"
                 presence?.lastSeenMs != null -> {
-                    val fmt = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(presence.lastSeenMs))
+                    val fmt = FastTimeFormatter.formatTime12h(presence.lastSeenMs)
                     "last seen $fmt"
                 }
                 else -> null
@@ -501,7 +502,17 @@ fun ChatDetailScreen(
                             reverseLayout = true,
                             contentPadding = PaddingValues(top = 12.dp, bottom = navBarBottom + composerExtraBottom)
                         ) {
-                            itemsIndexed(newestFirst, key = { _, m -> m.clientMsgId }) { index, msg ->
+                            itemsIndexed(
+                                items = newestFirst,
+                                key = { _, m -> m.clientMsgId },
+                                contentType = { _, m ->
+                                    when {
+                                        m.isUnsupportedCall -> "call"
+                                        m.mediaType != null -> "media_${m.mediaType}"
+                                        else -> "text"
+                                    }
+                                }
+                            ) { index, msg ->
                                 // Auto-download visible incoming photos so chats feel like Google Photos
                                 LaunchedEffect(msg.clientMsgId, msg.mediaPath, msg.mediaDecryptProgress) {
                                     if (
@@ -531,7 +542,11 @@ fun ChatDetailScreen(
                                     index <= latestOutgoingIdx + 2 &&
                                     (index == latestOutgoingIdx || (newer != null && newer.fromMe))
 
-                                Column(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem(placementSpec = GoogleMessagesMotion.snappySpring())
+                                ) {
                                     if (showDateHeader) {
                                         Box(
                                             modifier = Modifier
@@ -2685,26 +2700,11 @@ private fun ChatInfoListRow(
     }
 }
 
-private fun isSameDay(aMs: Long, bMs: Long): Boolean {
-    val ca = Calendar.getInstance().apply { timeInMillis = aMs }
-    val cb = Calendar.getInstance().apply { timeInMillis = bMs }
-    return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR) &&
-        ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR)
-}
+private fun isSameDay(aMs: Long, bMs: Long): Boolean =
+    FastTimeFormatter.isSameLocalDay(aMs, bMs)
 
-private fun formatDayTimeDivider(tsMs: Long): String {
-    if (tsMs <= 0L) return ""
-    val now = Calendar.getInstance()
-    val then = Calendar.getInstance().apply { timeInMillis = tsMs }
-    val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(tsMs)).lowercase(Locale.getDefault())
-    return when {
-        now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
-            now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR) -> timeStr
-        now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
-            now.get(Calendar.DAY_OF_YEAR) - then.get(Calendar.DAY_OF_YEAR) == 1 -> "Yesterday • $timeStr"
-        else -> "${SimpleDateFormat("EEEE, d MMM", Locale.getDefault()).format(Date(tsMs))} • $timeStr"
-    }
-}
+private fun formatDayTimeDivider(tsMs: Long): String =
+    FastTimeFormatter.formatDayTimeDivider(tsMs)
 
 @Composable
 private fun InlineTrayAction(

@@ -105,8 +105,7 @@ import com.whatsfork.app.ui.theme.LocalWhatsForkSemantics
 import com.whatsfork.app.ui.theme.WhatsForkRadii
 import com.whatsfork.app.ui.theme.googleMessagesAvatarColors
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.whatsfork.app.util.FastTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
 
@@ -1398,7 +1397,5 @@ private fun formatCompactCount(n: Long): String = when {
     else -> n.toString()
 }
 
-private fun formatShortTimestamp(tsMs: Long): String {
-    if (tsMs <= 0L) return ""
-    return SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(tsMs))
-}
+private fun formatShortTimestamp(tsMs: Long): String =
+    FastTimeFormatter.formatMonthDayTime24(tsMs)

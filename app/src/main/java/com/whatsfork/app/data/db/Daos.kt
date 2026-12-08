@@ -78,6 +78,12 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE chatJid = :chatJid ORDER BY timestampMs DESC")
     suspend fun getMessagesForChatOnce(chatJid: String): List<MessageEntity>
 
+    @Query("SELECT * FROM messages WHERE chatJid = :chatJid ORDER BY timestampMs DESC LIMIT 1")
+    suspend fun getLatestMessageForChat(chatJid: String): MessageEntity?
+
+    @Query("UPDATE messages SET chatJid = :targetJid WHERE chatJid = :sourceJid")
+    suspend fun reassignChatJid(sourceJid: String, targetJid: String)
+
     @Query("SELECT * FROM messages WHERE clientMsgId = :msgId OR serverMsgId = :msgId LIMIT 1")
     suspend fun getByAnyId(msgId: String): MessageEntity?
 

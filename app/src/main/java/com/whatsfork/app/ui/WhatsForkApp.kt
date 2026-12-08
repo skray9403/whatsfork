@@ -129,17 +129,11 @@ fun WhatsForkApp(
 ) {
     val prefs by app.prefsRepository.preferences.collectAsState(initial = UserPreferences())
     val chats by app.syncRepository.activeChats.collectAsState(initial = emptyList())
-    val archivedChats by app.syncRepository.archivedChats.collectAsState(initial = emptyList())
     val archivedCount by app.syncRepository.archivedCount.collectAsState(initial = 0)
-    val statuses by app.syncRepository.statuses.collectAsState(initial = emptyList())
     val historySync by app.syncRepository.historySyncState.collectAsState()
     val connectionState by app.syncRepository.connectionState.collectAsState()
     val contacts by app.syncRepository.contacts.collectAsState()
-    val typingByChat by app.syncRepository.typingByChat.collectAsState()
     val avatarPaths by app.syncRepository.avatarPaths.collectAsState()
-    val presenceByChat by app.syncRepository.presenceByChat.collectAsState()
-    val blockedJids by app.syncRepository.blockedJids.collectAsState()
-    val channels by app.syncRepository.channels.collectAsState()
 
     var unlockedThisSession by remember { mutableStateOf(false) }
     var pairingCode by remember { mutableStateOf<String?>(null) }
@@ -416,14 +410,14 @@ fun WhatsForkApp(
                                     }
                                 } else if (isPop) {
                                     // Opaque Material Shared Axis X pop: exiting screen stays ON TOP (targetContentZIndex = -1f)
-                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(300)) { -(it * 0.22f).toInt() } togetherWith
-                                        slideOutHorizontally(GoogleMessagesMotion.exitSpec(240)) { it }).apply {
+                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(220)) { -(it * 0.20f).toInt() } togetherWith
+                                        slideOutHorizontally(GoogleMessagesMotion.exitSpec(190)) { it }).apply {
                                         targetContentZIndex = -1f
                                     }
                                 } else {
                                     // Opaque Material Shared Axis X push: entering screen slides ON TOP (targetContentZIndex = 1f)
-                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(340)) { it } togetherWith
-                                        slideOutHorizontally(GoogleMessagesMotion.enterSpec(340)) { -(it * 0.22f).toInt() }).apply {
+                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(260)) { it } togetherWith
+                                        slideOutHorizontally(GoogleMessagesMotion.enterSpec(260)) { -(it * 0.20f).toInt() }).apply {
                                         targetContentZIndex = 1f
                                     }
                                 }
@@ -440,7 +434,7 @@ fun WhatsForkApp(
                                 var isLoadingChannels by remember { mutableStateOf(false) }
                                 Box(modifier = Modifier.fillMaxSize()) {
                                 LaunchedEffect(homePagerState.currentPage) {
-                                    if (homePagerState.currentPage == 1 && channels.isEmpty()) {
+                                    if (homePagerState.currentPage == 1 && app.syncRepository.channels.value.isEmpty()) {
                                         isLoadingChannels = true
                                         app.syncRepository.refreshChannels()
                                         isLoadingChannels = false
@@ -517,6 +511,8 @@ fun WhatsForkApp(
                                         if (selectedJid != null) {
                                             val chat by app.syncRepository.observeChat(selectedJid).collectAsState(initial = null)
                                             val msgs by app.syncRepository.observeMessages(selectedJid).collectAsState(initial = emptyList())
+                                            val typingByChat by app.syncRepository.typingByChat.collectAsState()
+                                            val presenceByChat by app.syncRepository.presenceByChat.collectAsState()
                                             AnimatedPane {
                                                 ChatDetailScreen(
                                                     chat = chat,
@@ -597,6 +593,8 @@ fun WhatsForkApp(
                                     }
                                 )
                                     } else {
+                                        val statuses by app.syncRepository.statuses.collectAsState(initial = emptyList())
+                                        val channels by app.syncRepository.channels.collectAsState()
                                         StatusRoot(
                                             statuses = statuses,
                                             channels = channels,
@@ -643,7 +641,10 @@ fun WhatsForkApp(
                                     onSelectTab = { tab ->
                                         activeTab = tab
                                         scope.launch {
-                                            homePagerState.animateScrollToPage(if (tab == RootTab.STATUS) 1 else 0)
+                                            homePagerState.animateScrollToPage(
+                                                page = if (tab == RootTab.STATUS) 1 else 0,
+                                                animationSpec = GoogleMessagesMotion.snappySpring()
+                                            )
                                         }
                                     },
                                     onActionClick = {
@@ -668,6 +669,8 @@ fun WhatsForkApp(
                             is AppRoute.ChatDetail -> {
                                 val chat by app.syncRepository.observeChat(route.chatJid).collectAsState(initial = null)
                                 val msgs by app.syncRepository.observeMessages(route.chatJid).collectAsState(initial = emptyList())
+                                val typingByChat by app.syncRepository.typingByChat.collectAsState()
+                                val presenceByChat by app.syncRepository.presenceByChat.collectAsState()
                                 LaunchedEffect(route.chatJid) {
                                     app.syncRepository.subscribePresence(route.chatJid)
                                 }
@@ -768,6 +771,7 @@ fun WhatsForkApp(
                                         groupInfo = app.syncRepository.fetchGroupInfo(route.chatJid)
                                     }
                                 }
+                                val blockedJids by app.syncRepository.blockedJids.collectAsState()
                                 ChatInfoScreen(
                                     chat = chat,
                                     avatarPath = avatarPaths[route.chatJid],
@@ -998,12 +1002,17 @@ fun WhatsForkApp(
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                             }
-                            AppRoute.Archived -> ArchivedChatsScreen(
-                                archivedChats = archivedChats,
-                                onChatClick = { jid -> backStack.add(AppRoute.ChatDetail(jid)) },
-                                onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
-                            )
+                            AppRoute.Archived -> {
+                                val archivedChats by app.syncRepository.archivedChats.collectAsState(initial = emptyList())
+                                ArchivedChatsScreen(
+                                    archivedChats = archivedChats,
+                                    onChatClick = { jid -> backStack.add(AppRoute.ChatDetail(jid)) },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                            }
                             AppRoute.Status -> {
+                                val statuses by app.syncRepository.statuses.collectAsState(initial = emptyList())
+                                val channels by app.syncRepository.channels.collectAsState()
                                 var isLoadingChannels by remember { mutableStateOf(false) }
                                 LaunchedEffect(Unit) {
                                     isLoadingChannels = true
@@ -1051,6 +1060,7 @@ fun WhatsForkApp(
                                 )
                             }
                             is AppRoute.StatusViewer -> {
+                                val statuses by app.syncRepository.statuses.collectAsState(initial = emptyList())
                                 val authorKey = when {
                                     route.status.isMine -> "me"
                                     route.status.authorName.isNotBlank() && !route.status.authorName.startsWith("+") ->
@@ -1148,6 +1158,7 @@ fun WhatsForkApp(
                                 onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                             )
                             is AppRoute.ChannelDetail -> {
+                                val channels by app.syncRepository.channels.collectAsState()
                                 val channel = channels.firstOrNull { it.jid == route.channelJid }
                                 var channelMessages by remember(route.channelJid) { mutableStateOf<List<ChannelMessageInfo>>(emptyList()) }
                                 var isLoadingMsgs by remember(route.channelJid) { mutableStateOf(true) }
@@ -1292,6 +1303,7 @@ fun WhatsForkApp(
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                                 SettingsSubRoute.PRIVACY -> {
+                                    val blockedJids by app.syncRepository.blockedJids.collectAsState()
                                     LaunchedEffect(Unit) { app.syncRepository.refreshBlocklist() }
                                     PrivacySettingsScreen(
                                         prefs = prefs,

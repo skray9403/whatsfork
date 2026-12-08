@@ -42,6 +42,18 @@ android {
             applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("debug")
         }
+        create("ciDebug") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".debug"
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            matchingFallbacks += listOf("release", "debug")
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
+        }
     }
 
     compileOptions {

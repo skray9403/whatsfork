@@ -123,9 +123,7 @@ import com.whatsfork.app.ui.theme.WhatsForkRadii
 import com.whatsfork.app.ui.theme.googleMessagesAvatarColors
 import com.whatsfork.app.util.ContactPhoneFormatter
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
+import com.whatsfork.app.util.FastTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -706,6 +704,9 @@ fun ChatsRoot(
                         items(displayedChats, key = { it.jid }, contentType = { "chat_row" }) { chat ->
                             val isSelected = chat.jid in selectedJids
                             ChatRow(
+                                modifier = Modifier.animateItem(
+                                    placementSpec = GoogleMessagesMotion.snappySpring()
+                                ),
                                 chat = chat,
                                 avatarPath = avatarPaths[chat.jid],
                                 onRequestAvatar = { onRequestAvatar(chat.jid) },
@@ -1120,26 +1121,8 @@ private fun parsePreviewIconAndText(raw: String): Pair<ImageVector?, String> {
     }
 }
 
-private fun formatRelativeChatTime(timestampMs: Long): String {
-    if (timestampMs <= 0L) return ""
-    val now = Calendar.getInstance()
-    val then = Calendar.getInstance().apply { timeInMillis = timestampMs }
-    val sameYear = now.get(Calendar.YEAR) == then.get(Calendar.YEAR)
-    val dayDiff = if (sameYear) {
-        now.get(Calendar.DAY_OF_YEAR) - then.get(Calendar.DAY_OF_YEAR)
-    } else {
-        ((now.timeInMillis - then.timeInMillis) / (24L * 60L * 60L * 1000L)).toInt()
-    }
-    return when {
-        sameYear && dayDiff == 0 ->
-            SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestampMs)).lowercase(Locale.getDefault())
-        dayDiff == 1 -> "Yesterday"
-        dayDiff in 2..6 ->
-            SimpleDateFormat("EEE", Locale.getDefault()).format(Date(timestampMs))
-        else ->
-            SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(timestampMs))
-    }
-}
+private fun formatRelativeChatTime(timestampMs: Long): String =
+    FastTimeFormatter.formatRelativeChatListTime(timestampMs)
 
 @Composable
 private fun ModernM3ESearchBar(

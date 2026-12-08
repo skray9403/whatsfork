@@ -76,8 +76,7 @@ import com.whatsfork.app.data.db.OutboxStatus
 import com.whatsfork.app.ui.theme.LocalWhatsForkSemantics
 import com.whatsfork.app.ui.theme.WhatsForkRadii
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.whatsfork.app.util.FastTimeFormatter
 import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -185,7 +184,9 @@ fun WhatsForkMessageBubble(
         val isVoice = message.mediaType == "voice" || message.mediaType == "audio"
         val isVideo = message.mediaType == "video"
         val isVisualMedia = hasMedia && (isImage || isVideo)
-        val localFile = message.mediaPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        val localFile = remember(message.mediaPath) {
+            message.mediaPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        }
 
         val bodyTrimmed = message.body.trim()
         val isRedundantMediaBody = hasMedia && (
@@ -761,10 +762,8 @@ private fun formatFileSize(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
-internal fun formatBubbleTime(timestampMs: Long): String {
-    if (timestampMs <= 0L) return ""
-    return SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestampMs)).lowercase(Locale.getDefault())
-}
+internal fun formatBubbleTime(timestampMs: Long): String =
+    FastTimeFormatter.formatTime12hLower(timestampMs)
 
 fun extractFirstUrl(raw: String): String? {
     if (raw.isBlank()) return null
