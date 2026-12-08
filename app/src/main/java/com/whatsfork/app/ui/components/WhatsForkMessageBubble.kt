@@ -652,10 +652,10 @@ fun WhatsForkMessageBubble(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val (icon, tint, label) = when (message.outboxStatus) {
-                    OutboxStatus.PENDING -> Triple(Icons.Rounded.AccessTime, MaterialTheme.colorScheme.onSurfaceVariant, "Message pending")
-                    OutboxStatus.SENT -> Triple(Icons.Outlined.CheckCircle, MaterialTheme.colorScheme.onSurfaceVariant, "Message sent")
-                    OutboxStatus.DELIVERED -> Triple(Icons.Rounded.DoneAll, MaterialTheme.colorScheme.onSurfaceVariant, "Message delivered")
-                    OutboxStatus.READ -> Triple(Icons.Rounded.CheckCircle, semantics.receiptRead, "Message read")
+                    OutboxStatus.PENDING -> Triple(Icons.Rounded.AccessTime, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.90f), "Message pending")
+                    OutboxStatus.SENT -> Triple(Icons.Outlined.CheckCircle, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.92f), "Message sent")
+                    OutboxStatus.DELIVERED -> Triple(Icons.Rounded.DoneAll, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.95f), "Message delivered")
+                    OutboxStatus.READ -> Triple(Icons.Rounded.CheckCircle, MaterialTheme.colorScheme.primary, "Message read")
                     OutboxStatus.FAILED -> Triple(Icons.Rounded.ErrorOutline, MaterialTheme.colorScheme.error, "Message failed, tap for options")
                 }
                 Icon(

@@ -18,12 +18,17 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -870,8 +875,12 @@ fun ChatsRoot(
 
         AnimatedVisibility(
             visible = isScrolled,
-            enter = scaleIn(animationSpec = spatialSpec, initialScale = 0.7f) + fadeIn(),
-            exit = scaleOut(animationSpec = spatialSpec, targetScale = 0.7f) + fadeOut(),
+            enter = slideInVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 2 } +
+                scaleIn(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(), initialScale = 0.72f) +
+                fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+            exit = slideOutVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 2 } +
+                scaleOut(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(), targetScale = 0.72f) +
+                fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -881,6 +890,7 @@ fun ChatsRoot(
                 Surface(
                     modifier = Modifier
                         .size(42.dp)
+                        .bouncyPress(0.90f)
                         .semantics { contentDescription = "Scroll to top" },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -938,23 +948,42 @@ fun ChatRow(
         parsePreviewIconAndText(chat.lastMessagePreview)
     }
 
+    val rowInteraction = remember { MutableInteractionSource() }
+    val rowPressed by rowInteraction.collectIsPressedAsState()
+    val rowCorner by animateDpAsState(
+        targetValue = when {
+            rowPressed -> 18.dp
+            isSelected -> 28.dp
+            else -> 0.dp
+        },
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "chat_row_corner"
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = if (isSelected) 8.dp else 0.dp, vertical = if (isSelected) 2.dp else 0.dp)
-            .clip(if (isSelected) RoundedCornerShape(28.dp) else RoundedCornerShape(0.dp))
+            .padding(
+                horizontal = if (isSelected || rowPressed) 8.dp else 0.dp,
+                vertical = if (isSelected) 2.dp else 0.dp
+            )
+            .clip(RoundedCornerShape(rowCorner))
             .background(
-                if (isSelected) MaterialTheme.colorScheme.surfaceContainerHigh
-                else Color.Transparent
+                when {
+                    isSelected -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    rowPressed -> MaterialTheme.colorScheme.surfaceContainerLow
+                    else -> Color.Transparent
+                }
             )
             .bouncyPress(0.985f)
             .semantics { contentDescription = "Chat with $formattedTitle" }
             .combinedClickable(
+                interactionSource = rowInteraction,
+                indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick
             )
             .heightIn(min = 68.dp)
-            .padding(horizontal = if (isSelected) 10.dp else 16.dp, vertical = 10.dp),
+            .padding(horizontal = if (isSelected || rowPressed) 10.dp else 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(

@@ -2,7 +2,10 @@ package com.whatsfork.app.ui.theme
 
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
@@ -10,12 +13,50 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.whatsfork.app.data.preferences.ThemeMode
 
 val LocalReducedMotion = staticCompositionLocalOf { false }
+
+@Composable
+private fun animateThemeColor(target: Color, reducedMotion: Boolean): Color {
+    if (reducedMotion) return target
+    val animated by animateColorAsState(
+        targetValue = target,
+        animationSpec = tween(durationMillis = 240),
+        label = "themeColor"
+    )
+    return animated
+}
+
+@Composable
+private fun ColorScheme.animated(reducedMotion: Boolean): ColorScheme = copy(
+    primary = animateThemeColor(primary, reducedMotion),
+    onPrimary = animateThemeColor(onPrimary, reducedMotion),
+    primaryContainer = animateThemeColor(primaryContainer, reducedMotion),
+    onPrimaryContainer = animateThemeColor(onPrimaryContainer, reducedMotion),
+    secondary = animateThemeColor(secondary, reducedMotion),
+    onSecondary = animateThemeColor(onSecondary, reducedMotion),
+    secondaryContainer = animateThemeColor(secondaryContainer, reducedMotion),
+    onSecondaryContainer = animateThemeColor(onSecondaryContainer, reducedMotion),
+    background = animateThemeColor(background, reducedMotion),
+    onBackground = animateThemeColor(onBackground, reducedMotion),
+    surface = animateThemeColor(surface, reducedMotion),
+    onSurface = animateThemeColor(onSurface, reducedMotion),
+    surfaceVariant = animateThemeColor(surfaceVariant, reducedMotion),
+    onSurfaceVariant = animateThemeColor(onSurfaceVariant, reducedMotion),
+    surfaceContainerLowest = animateThemeColor(surfaceContainerLowest, reducedMotion),
+    surfaceContainerLow = animateThemeColor(surfaceContainerLow, reducedMotion),
+    surfaceContainer = animateThemeColor(surfaceContainer, reducedMotion),
+    surfaceContainerHigh = animateThemeColor(surfaceContainerHigh, reducedMotion),
+    surfaceContainerHighest = animateThemeColor(surfaceContainerHighest, reducedMotion),
+    outlineVariant = animateThemeColor(outlineVariant, reducedMotion)
+)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -25,6 +66,8 @@ fun WhatsForkTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
+    // Read LocalConfiguration so uiMode configChanges re-evaluate dynamicDark/LightColorScheme immediately
+    val uiMode = LocalConfiguration.current.uiMode
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
         ThemeMode.LIGHT -> false
@@ -32,19 +75,14 @@ fun WhatsForkTheme(
         ThemeMode.DYNAMIC -> systemDark
     }
 
-    val colorScheme = when {
-        themeMode == ThemeMode.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (useDark) {
-                // True Google Messages Android 15/16 dark surface ladder:
-                // slightly lighter charcoal top bar (`surfaceContainer`) framing a deep near-black
-                // conversation/list sheet (`surfaceContainerLowest`).
-                dynamicDarkColorScheme(context)
-            } else {
-                dynamicLightColorScheme(context)
+    val targetColorScheme = remember(themeMode, useDark, uiMode, context) {
+        when {
+            themeMode == ThemeMode.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             }
+            useDark -> WhatsForkDarkColorScheme
+            else -> WhatsForkLightColorScheme
         }
-        useDark -> WhatsForkDarkColorScheme
-        else -> WhatsForkLightColorScheme
     }
 
     val semantics = if (useDark) DarkSemanticColors else LightSemanticColors
@@ -58,6 +96,7 @@ fun WhatsForkTheme(
         }.getOrDefault(1f)
     }
     val reducedMotion = reducedMotionOverride || systemAnimatorScale == 0f
+    val colorScheme = targetColorScheme.animated(reducedMotion)
 
     CompositionLocalProvider(
         LocalWhatsForkSemantics provides semantics,

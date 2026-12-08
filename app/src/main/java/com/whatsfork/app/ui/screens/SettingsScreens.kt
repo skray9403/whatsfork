@@ -243,14 +243,12 @@ fun SettingsRoot(
         )
     )
 
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val settingsBg = if (isDark) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer
-    val settingsCardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLowest
+    val settingsCardBg = MaterialTheme.colorScheme.surfaceContainerLow
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(settingsBg)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         TopAppBar(
             title = {
@@ -271,14 +269,17 @@ fun SettingsRoot(
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = settingsBg,
-                scrolledContainerColor = settingsBg
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
             )
         )
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = navBottom + 28.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = navBottom + 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Compact Google Messages-style Profile row
@@ -554,18 +555,21 @@ fun StorageAndDeviceSettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         FloatingPillHeader(
             title = "Storage & Device",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
             onLeadingClick = onBack,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
         )
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 64.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 64.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
         ) {
             item(key = "connection_section") {
                 SettingsSectionHeader("Connection and bridge")
@@ -711,18 +715,21 @@ fun NotificationSettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         FloatingPillHeader(
             title = "Notifications",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
             onLeadingClick = onBack,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
         )
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 64.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 64.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
         ) {
             item(key = "in_app_toggles") {
                 SettingsSectionHeader("In-app alerts")
@@ -829,18 +836,21 @@ fun PrivacySettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         FloatingPillHeader(
             title = "Privacy & Security",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
             onLeadingClick = onBack,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
         )
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 64.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 64.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
         ) {
             item(key = "receipts_presence_group") {
                 SettingsSectionHeader("Messaging privacy")
@@ -1021,18 +1031,21 @@ fun AppearanceSettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         FloatingPillHeader(
             title = "Appearance",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
             onLeadingClick = onBack,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
         )
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 64.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 64.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
         ) {
             item(key = "theme_segmented") {
                 SettingsSectionHeader("Theme")
@@ -1077,18 +1090,21 @@ fun AboutRisksScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         FloatingPillHeader(
             title = "About & Safety",
             leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
             onLeadingClick = onBack,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
         )
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 64.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 64.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
         ) {
             item(key = "about_card") {
                 Surface(

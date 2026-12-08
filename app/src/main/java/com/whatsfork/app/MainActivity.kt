@@ -1,6 +1,7 @@
 package com.whatsfork.app
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -20,16 +21,20 @@ import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+    private fun applyEdgeToEdgeBars() {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         )
-        super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
             window.isStatusBarContrastEnforced = false
         }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        applyEdgeToEdgeBars()
+        super.onCreate(savedInstanceState)
 
         val app = application as WhatsForkApplication
 
@@ -56,6 +61,11 @@ class MainActivity : FragmentActivity() {
                 }
             )
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyEdgeToEdgeBars()
     }
 
     private fun promptBiometricUnlock(onUnlocked: () -> Unit) {

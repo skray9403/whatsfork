@@ -20,6 +20,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -1038,6 +1040,7 @@ fun ChatDetailScreen(
                                     } else {
                                         MaterialTheme.colorScheme.primaryContainer
                                     },
+                                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                                     label = "composerActionBg"
                                 )
                                 val actionFg by animateColorAsState(
@@ -1046,12 +1049,20 @@ fun ChatDetailScreen(
                                     } else {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     },
+                                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                                     label = "composerActionFg"
                                 )
+                                val sendIconRotation by animateFloatAsState(
+                                    targetValue = if (hasText) 0f else -24f,
+                                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                    label = "composerSendRotation"
+                                )
 
-                                // 52dp circular Voice Waveform / Send button
+                                // 52dp circular Voice Waveform <-> Send button with spring morph
                                 Surface(
-                                    modifier = composerFabModifier.size(52.dp),
+                                    modifier = composerFabModifier
+                                        .size(52.dp)
+                                        .bouncyPress(0.90f),
                                     shape = CircleShape,
                                     color = actionBg,
                                     shadowElevation = 3.dp,
@@ -1083,12 +1094,32 @@ fun ChatDetailScreen(
                                         }
                                     }
                                 ) {
+                                    val morphSpatial = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+                                    val morphEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (hasText) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.GraphicEq,
-                                            contentDescription = if (hasText) "Send message" else "Record voice note",
-                                            tint = actionFg
-                                        )
+                                        AnimatedContent(
+                                            targetState = hasText,
+                                            transitionSpec = {
+                                                (scaleIn(
+                                                    initialScale = 0.65f,
+                                                    animationSpec = morphSpatial
+                                                ) + fadeIn(morphEffects)) togetherWith
+                                                    (scaleOut(
+                                                        targetScale = 0.65f,
+                                                        animationSpec = morphSpatial
+                                                    ) + fadeOut(morphEffects))
+                                            },
+                                            label = "composerVoiceSendMorph"
+                                        ) { sending ->
+                                            Icon(
+                                                imageVector = if (sending) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.GraphicEq,
+                                                contentDescription = if (sending) "Send message" else "Record voice note",
+                                                tint = actionFg,
+                                                modifier = Modifier.graphicsLayer {
+                                                    rotationZ = if (sending) sendIconRotation else 0f
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }

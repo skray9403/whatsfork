@@ -636,6 +636,12 @@ fun WhatsForkApp(
                                         )
                                     }
                                 }
+                                val dockScrolled by remember {
+                                    derivedStateOf {
+                                        activeTab == RootTab.CHATS &&
+                                            (chatsListState.firstVisibleItemIndex > 0 || chatsListState.firstVisibleItemScrollOffset > 60)
+                                    }
+                                }
                                 WhatsForkFloatingDock(
                                     activeTab = activeTab,
                                     onSelectTab = { tab ->
@@ -654,6 +660,7 @@ fun WhatsForkApp(
                                         }
                                     },
                                     unreadChatsCount = unreadChatsCount,
+                                    isScrolled = dockScrolled,
                                     pillModifier = Modifier.sharedBounds(
                                         rememberSharedContentState(key = "dock_to_composer_pill"),
                                         animatedVisibilityScope = this@AnimatedContent
