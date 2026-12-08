@@ -465,7 +465,7 @@ fun SettingsRoot(
 @Composable
 private fun SettingsSegmentedStack(entries: List<SettingsHubEntry>) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLowest
+    val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         entries.forEachIndexed { index, entry ->
             Surface(

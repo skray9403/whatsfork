@@ -126,6 +126,7 @@ class SyncRepository(
     private val avatarFetchSemaphore = Semaphore(4)
     private val attemptedAvatars = ConcurrentHashMap.newKeySet<String>()
     private val receiptTimestamps = ConcurrentHashMap<String, ReceiptTimestamps>()
+    private val lastHistoryFetchByChat = ConcurrentHashMap<String, Long>()
 
     fun receiptTimestampsFor(msg: MessageEntity): ReceiptTimestamps? {
         return msg.serverMsgId?.let { receiptTimestamps[it] } ?: receiptTimestamps[msg.clientMsgId]
@@ -497,6 +498,38 @@ class SyncRepository(
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * Request older message history for a specific chat from the primary phone via
+     * WhatsApp's official HistorySyncOnDemand PDO. Enforces a 15-second per-chat
+     * cooldown to stay strictly within companion protocol rate limits.
+     */
+    suspend fun fetchChatHistory(chatJid: String, count: Int = 50): Result<String> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val last = lastHistoryFetchByChat[chatJid] ?: 0L
+        if (now - last < 15_000L) {
+            return@withContext Result.failure(IllegalStateException("Sync already requested — wait a moment"))
+        }
+        val oldest = db.messageDao().getMessagesForChatOnce(chatJid)
+            .filter { !it.serverMsgId.isNullOrBlank() && it.timestampMs > 0L }
+            .minByOrNull { it.timestampMs }
+            ?: return@withContext Result.failure(
+                IllegalStateException("Send or receive one message first to anchor history sync")
+            )
+        lastHistoryFetchByChat[chatJid] = now
+        bridge.sendCommand(
+            "FETCH_CHAT_HISTORY",
+            mapOf(
+                "chatJid" to chatJid,
+                "targetMsgId" to oldest.serverMsgId,
+                "fromMe" to oldest.fromMe,
+                "timestampMs" to oldest.timestampMs,
+                "count" to count.coerceIn(10, 50)
+            )
+        ).onFailure {
+            lastHistoryFetchByChat.remove(chatJid)
         }
     }
 

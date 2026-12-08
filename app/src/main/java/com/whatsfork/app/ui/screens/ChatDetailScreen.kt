@@ -214,6 +214,7 @@ fun ChatDetailScreen(
     starredMessageIds: Set<String> = emptySet(),
     onStarMessage: (MessageEntity, Boolean) -> Unit = { _, _ -> },
     onVotePoll: (MessageEntity, List<String>) -> Unit = { _, _ -> },
+    onLoadOlderMessages: (() -> Unit)? = null,
     receiptTimestampsProvider: (MessageEntity) -> ReceiptTimestamps? = { null },
     onTypingChange: (Boolean) -> Unit,
     onRetryUndecryptable: (MessageEntity) -> Unit,
@@ -437,6 +438,22 @@ fun ChatDetailScreen(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                             )
+                            if (onLoadOlderMessages != null) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    text = { Text("Sync older messages") },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onLoadOlderMessages()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 leadingIcon = {
                                     Icon(
@@ -869,11 +886,7 @@ fun ChatDetailScreen(
                                         ),
                                     shape = RoundedCornerShape(28.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    shadowElevation = 0.dp,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                    )
+                                    shadowElevation = 0.dp
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         val activeBannerTitle = when {

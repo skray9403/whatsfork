@@ -8,7 +8,8 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,14 +25,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DonutLarge
-import androidx.compose.material.icons.rounded.ChatBubble
-import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,9 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -61,8 +58,10 @@ enum class RootTab(val label: String) {
 }
 
 /**
- * Centered SquigNative / Material 3 Expressive 2-tab floating capsule dock (`Chats` | `Updates`)
- * with spring-animated pill expansion, tactile press physics, and no bottom FABs.
+ * Single-layer, borderless Google Messages-inspired detached floating tab pills (`Chats` + `Updates`).
+ * Active tab expands into a tinted Dynamic Color pill (`primaryContainer`) with an outlined icon and
+ * Medium-weight label; inactive tab contracts into a neutral 56.dp tonal circle (`surfaceContainerHigh`)
+ * with open space between the two elements. Hides smoothly on scroll down (ADNS-style).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -72,57 +71,50 @@ fun WhatsForkFloatingDock(
     onActionClick: () -> Unit = {},
     unreadChatsCount: Int = 0,
     isScrolled: Boolean = false,
+    visible: Boolean = true,
     pillModifier: Modifier = Modifier,
     fabModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
-    val dockBg = MaterialTheme.colorScheme.surfaceContainerHigh
-    val scrimColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color.Transparent,
-                        0.50f to scrimColor.copy(alpha = 0.78f),
-                        1.0f to scrimColor.copy(alpha = 0.98f)
-                    )
-                )
-            )
             .navigationBarsPadding()
-            .padding(bottom = 14.dp, start = 16.dp, end = 16.dp, top = 16.dp),
-        contentAlignment = Alignment.Center
+            .padding(bottom = 10.dp, start = 16.dp, end = 16.dp),
+        contentAlignment = Alignment.BottomCenter
     ) {
-        Surface(
-            modifier = pillModifier
-                .wrapContentWidth()
-                .height(58.dp),
-            shape = RoundedCornerShape(999.dp),
-            color = dockBg,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            shadowElevation = 3.dp
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(
+                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                initialOffsetY = { it + 48 }
+            ) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+            exit = slideOutVertically(
+                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                targetOffsetY = { it + 48 }
+            ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = pillModifier,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                DockTabItem(
+                DetachedDockTabPill(
                     label = "Chats",
-                    selectedIcon = Icons.Rounded.ChatBubble,
-                    unselectedIcon = Icons.Outlined.ChatBubbleOutline,
+                    icon = Icons.Outlined.ChatBubbleOutline,
                     selected = activeTab == RootTab.CHATS,
                     badgeCount = unreadChatsCount,
+                    isDark = isDark,
                     onClick = { onSelectTab(RootTab.CHATS) }
                 )
-                DockTabItem(
+                DetachedDockTabPill(
                     label = "Updates",
-                    selectedIcon = Icons.Rounded.DonutLarge,
-                    unselectedIcon = Icons.Outlined.DonutLarge,
+                    icon = Icons.Outlined.DonutLarge,
                     selected = activeTab == RootTab.STATUS,
                     badgeCount = 0,
+                    isDark = isDark,
                     onClick = { onSelectTab(RootTab.STATUS) }
                 )
             }
@@ -132,106 +124,118 @@ fun WhatsForkFloatingDock(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DockTabItem(
+private fun DetachedDockTabPill(
     label: String,
-    selectedIcon: ImageVector,
-    unselectedIcon: ImageVector,
+    icon: ImageVector,
     selected: Boolean,
     badgeCount: Int,
+    isDark: Boolean,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.91f else 1f,
+        targetValue = if (pressed) 0.92f else 1f,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "dock_item_scale_$label"
+        label = "dock_pill_scale_$label"
     )
-    val pillColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "dock_pill_color_$label"
+        label = "dock_pill_bg_$label"
     )
     val contentColor by animateColorAsState(
         targetValue = if (selected) {
-            MaterialTheme.colorScheme.onSecondaryContainer
+            MaterialTheme.colorScheme.onPrimaryContainer
         } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+            MaterialTheme.colorScheme.onSurface
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "dock_content_color_$label"
+        label = "dock_pill_fg_$label"
     )
     val hPad by animateDpAsState(
-        targetValue = if (selected) 18.dp else 15.dp,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "dock_hpad_$label"
+        targetValue = if (selected) 20.dp else 0.dp,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "dock_pill_hpad_$label"
     )
 
-    Box(
+    Surface(
         modifier = Modifier
-            .height(48.dp)
+            .height(56.dp)
+            .widthIn(min = 56.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(999.dp))
-            .background(pillColor)
             .semantics {
                 contentDescription = "$label tab"
                 this.selected = selected
-            }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = hPad.coerceAtLeast(0.dp)),
-        contentAlignment = Alignment.Center
+            },
+        shape = CircleShape,
+        color = containerColor,
+        shadowElevation = if (isDark) 2.dp else 1.dp
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = if (selected) selectedIcon else unselectedIcon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(21.dp)
-            )
-            AnimatedVisibility(
-                visible = selected,
-                enter = expandHorizontally(animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()) +
-                    fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
-                exit = shrinkHorizontally(animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()) +
-                    fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec())
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = label,
-                        color = contentColor,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
-            }
-            if (badgeCount > 0) {
-                Spacer(Modifier.width(6.dp))
-                Surface(
-                    modifier = Modifier.heightIn(min = 18.dp),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = onClick
+                )
+                .padding(horizontal = hPad.coerceAtLeast(0.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(22.dp)
+                )
+                AnimatedVisibility(
+                    visible = selected,
+                    enter = expandHorizontally(animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()) +
+                        fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                    exit = shrinkHorizontally(animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()) +
+                        fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec())
                 ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.width(10.dp))
                         Text(
-                            text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary,
+                            text = label,
+                            color = contentColor,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.1.sp,
                             maxLines = 1
                         )
+                    }
+                }
+                if (badgeCount > 0 && selected) {
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        modifier = Modifier.heightIn(min = 18.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

@@ -636,16 +636,31 @@ fun WhatsForkApp(
                                         )
                                     }
                                 }
-                                val dockScrolled by remember {
-                                    derivedStateOf {
-                                        activeTab == RootTab.CHATS &&
-                                            (chatsListState.firstVisibleItemIndex > 0 || chatsListState.firstVisibleItemScrollOffset > 60)
+                                var dockVisible by remember { mutableStateOf(true) }
+                                var prevScrollIndex by remember { mutableStateOf(0) }
+                                var prevScrollOffset by remember { mutableStateOf(0) }
+                                LaunchedEffect(chatsListState.firstVisibleItemIndex, chatsListState.firstVisibleItemScrollOffset, activeTab) {
+                                    if (activeTab != RootTab.CHATS) {
+                                        dockVisible = true
+                                        return@LaunchedEffect
                                     }
+                                    val idx = chatsListState.firstVisibleItemIndex
+                                    val off = chatsListState.firstVisibleItemScrollOffset
+                                    if (idx == 0 && off < 40) {
+                                        dockVisible = true
+                                    } else if (idx > prevScrollIndex || (idx == prevScrollIndex && off > prevScrollOffset + 12)) {
+                                        dockVisible = false
+                                    } else if (idx < prevScrollIndex || (idx == prevScrollIndex && off < prevScrollOffset - 12)) {
+                                        dockVisible = true
+                                    }
+                                    prevScrollIndex = idx
+                                    prevScrollOffset = off
                                 }
                                 WhatsForkFloatingDock(
                                     activeTab = activeTab,
                                     onSelectTab = { tab ->
                                         activeTab = tab
+                                        dockVisible = true
                                         scope.launch {
                                             homePagerState.animateScrollToPage(
                                                 page = if (tab == RootTab.STATUS) 1 else 0,
@@ -660,15 +675,7 @@ fun WhatsForkApp(
                                         }
                                     },
                                     unreadChatsCount = unreadChatsCount,
-                                    isScrolled = dockScrolled,
-                                    pillModifier = Modifier.sharedBounds(
-                                        rememberSharedContentState(key = "dock_to_composer_pill"),
-                                        animatedVisibilityScope = this@AnimatedContent
-                                    ),
-                                    fabModifier = Modifier.sharedBounds(
-                                        rememberSharedContentState(key = "dock_to_composer_fab"),
-                                        animatedVisibilityScope = this@AnimatedContent
-                                    ),
+                                    visible = dockVisible,
                                     modifier = Modifier.align(Alignment.BottomCenter)
                                 )
                                 }
@@ -754,6 +761,17 @@ fun WhatsForkApp(
                                             val res = app.syncRepository.votePoll(m, selected)
                                             val msg = if (res.isSuccess) "Vote submitted" else "Vote failed: ${res.exceptionOrNull()?.message ?: "error"}"
                                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onLoadOlderMessages = {
+                                        scope.launch {
+                                            val res = app.syncRepository.fetchChatHistory(route.chatJid, 50)
+                                            val toastMsg = if (res.isSuccess) {
+                                                "Syncing older messages… Keep primary WhatsApp open briefly"
+                                            } else {
+                                                res.exceptionOrNull()?.message ?: "Couldn't request history"
+                                            }
+                                            Toast.makeText(context, toastMsg, Toast.LENGTH_LONG).show()
                                         }
                                     },
                                     onTypingChange = { composing ->

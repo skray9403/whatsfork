@@ -143,6 +143,8 @@ pub struct BridgeCommand {
     pub sender_jid: Option<String>,
     #[serde(default)]
     pub jids: Option<Vec<String>>,
+    #[serde(default)]
+    pub timestamp_ms: Option<i64>,
 }
 
 fn generate_message_secret() -> Vec<u8> {
@@ -391,12 +393,25 @@ impl EventHandler for WorkerEventHandler {
                 );
             }
             Event::HistorySync(lazy_hs) => {
-                let Ok(raw) = lazy_hs.decompress() else {
-                    return;
+                let raw = match lazy_hs.decompress() {
+                    Ok(r) => r,
+                    Err(e) => {
+                        log::warn!("HistorySync decompress failed: {e}");
+                        return;
+                    }
                 };
-                let Ok(hs) = wa::HistorySync::decode(&mut raw.as_ref()) else {
-                    return;
+                let hs = match wa::HistorySync::decode(&mut raw.as_ref()) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        log::warn!("HistorySync protobuf decode failed: {e}");
+                        return;
+                    }
                 };
+                log::info!(
+                    "HistorySync chunk received: type={:?}, conversations={}",
+                    hs.sync_type,
+                    hs.conversations.len()
+                );
                 // Build pushname & LID->PN lookup maps from HistorySync metadata
                 let mut pushname_map: std::collections::HashMap<String, String> =
                     std::collections::HashMap::with_capacity(hs.pushnames.len());
@@ -498,13 +513,19 @@ impl EventHandler for WorkerEventHandler {
                         continue;
                     }
 
-                    let chat_jid = conv.id.clone();
-                    let is_group = chat_jid.ends_with("@g.us");
+                    let raw_conv_jid = conv.id.clone();
+                    let is_group = raw_conv_jid.ends_with("@g.us");
                     let resolved_pn = lid_to_pn
-                        .get(&chat_jid)
+                        .get(&raw_conv_jid)
                         .map(|s| s.as_str())
                         .or(conv.pn_jid.as_deref().filter(|s| !s.is_empty()))
-                        .unwrap_or(&chat_jid);
+                        .unwrap_or(&raw_conv_jid);
+                    // Canonicalize @lid chats to @s.whatsapp.net whenever mapping is known
+                    let chat_jid = if raw_conv_jid.ends_with("@lid") && resolved_pn.ends_with("@s.whatsapp.net") {
+                        resolved_pn.to_string()
+                    } else {
+                        raw_conv_jid
+                    };
                     let phone = resolved_pn.split('@').next().unwrap_or("").to_string();
                     let display_name = conv
                         .name
@@ -1605,6 +1626,19 @@ impl BridgeRuntime {
                             .map_err(|e| anyhow!("unlock_chat failed: {e}"))?;
                     }
                     Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                }
+                "FETCH_CHAT_HISTORY" => {
+                    let raw = cmd.chat_jid.as_deref().context("FETCH_CHAT_HISTORY requires chatJid")?;
+                    let jid: Jid = raw.parse().context("invalid chatJid for FETCH_CHAT_HISTORY")?;
+                    let oldest_id = cmd.target_msg_id.as_deref().context("FETCH_CHAT_HISTORY requires targetMsgId")?;
+                    let from_me = cmd.target_from_me.unwrap_or(false);
+                    let ts_ms = cmd.timestamp_ms.context("FETCH_CHAT_HISTORY requires timestampMs")?;
+                    let count = cmd.count.unwrap_or(50).clamp(10, 50) as i32;
+                    let req_id = client
+                        .fetch_message_history(&jid, oldest_id, from_me, ts_ms, count)
+                        .await
+                        .map_err(|e| anyhow!("fetch_message_history failed: {e}"))?;
+                    Ok(serde_json::to_vec(&json!({ "ok": true, "requestId": req_id }))?)
                 }
                 "SET_STATUS_MUTED" => {
                     let raw = cmd.chat_jid.as_deref().context("SET_STATUS_MUTED requires chatJid")?;

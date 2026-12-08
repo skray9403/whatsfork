@@ -390,5 +390,45 @@ pub fn extract_message(msg: &wa::Message) -> ExtractedMessage {
         }
     }
 
+    if let Some(ord) = msg.order_message.as_option() {
+        out.text = join_non_empty([ord.message.as_deref(), ord.order_title.as_deref()]);
+        if out.text.is_empty() {
+            out.text = "[Order message]".to_string();
+        }
+        return out;
+    }
+
+    if let Some(prod) = msg.product_message.as_option() {
+        out.text = join_non_empty([prod.body.as_deref(), prod.footer.as_deref()]);
+        if out.text.is_empty() {
+            out.text = "[Product card]".to_string();
+        }
+        return out;
+    }
+
+    if let Some(ev_msg) = msg.event_message.as_option() {
+        out.text = join_non_empty([ev_msg.name.as_deref(), ev_msg.description.as_deref()]);
+        if out.text.is_empty() {
+            out.text = "[Event]".to_string();
+        }
+        return out;
+    }
+
+    if msg.payment_invite_message.as_option().is_some()
+        || msg.send_payment_message.as_option().is_some()
+        || msg.request_payment_message.as_option().is_some()
+    {
+        out.text = "[Payment message]".to_string();
+        return out;
+    }
+
+    if msg.call.as_option().is_some()
+        || msg.bcall_message.as_option().is_some()
+        || msg.scheduled_call_creation_message.as_option().is_some()
+    {
+        out.text = "[Call]".to_string();
+        return out;
+    }
+
     out
 }
