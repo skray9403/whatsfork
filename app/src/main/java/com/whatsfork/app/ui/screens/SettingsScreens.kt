@@ -178,6 +178,7 @@ fun SettingsRoot(
 
     val connectionLabel = connectionState.name.lowercase().replaceFirstChar { it.uppercase() }
     val themeLabel = prefs.themeMode.name.lowercase().replaceFirstChar { it.uppercase() }
+    var showMarkAllReadConfirm by remember { mutableStateOf(false) }
 
     val quickEntries = listOf(
         SettingsHubEntry(
@@ -189,10 +190,7 @@ fun SettingsRoot(
         SettingsHubEntry(
             title = "Mark all as read",
             icon = Icons.Outlined.MarkChatRead,
-            onClick = {
-                onMarkAllRead()
-                Toast.makeText(context, "All chats marked as read", Toast.LENGTH_SHORT).show()
-            }
+            onClick = { showMarkAllReadConfirm = true }
         ),
         SettingsHubEntry(
             title = "Sync device contacts",
@@ -365,6 +363,63 @@ fun SettingsRoot(
                 }
             }
 
+            // Compact on-device whatsapp-rust bridge status pill
+            item(key = "hub_bridge_status") {
+                val isOnline = connectionState == ConnectionState.CONNECTED
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bouncyPress(0.985f),
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (isOnline) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    onClick = { onOpenSubRoute(SettingsSubRoute.STORAGE) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isOnline) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outline
+                                )
+                        )
+                        Text(
+                            text = "$connectionLabel · whatsapp-rust bridge",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isOnline) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Open bridge diagnostics",
+                            tint = if (isOnline) {
+                                MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
             // Segmented Stack 1: Quick Hub Actions (Archived + Mark all as read)
             item(key = "hub_quick_stack") {
                 SettingsSegmentedStack(entries = quickEntries)
@@ -380,6 +435,30 @@ fun SettingsRoot(
                 SettingsSegmentedStack(entries = deviceEntries)
             }
         }
+    }
+
+    if (showMarkAllReadConfirm) {
+        AlertDialog(
+            onDismissRequest = { showMarkAllReadConfirm = false },
+            title = { Text("Mark all chats as read?") },
+            text = { Text("Unread badges across all conversations will be cleared.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showMarkAllReadConfirm = false
+                        onMarkAllRead()
+                        Toast.makeText(context, "All chats marked as read", Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Text("Mark all read")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMarkAllReadConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

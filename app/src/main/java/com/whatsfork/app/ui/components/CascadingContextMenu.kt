@@ -1,9 +1,10 @@
 package com.whatsfork.app.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -32,7 +34,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -47,7 +48,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -63,10 +63,11 @@ private val GoogleMessagesPrimaryReactions = listOf("👍", "❤️", "😂", "�
 private val GoogleMessagesMoreReactions = listOf("🙏", "🔥", "🎉", "💯", "👏", "🤔")
 
 /**
- * 1:1 Material 3 Expressive Google Messages long-press overlay:
- * - Floating reaction pill directly above the sharp highlighted message bubble
- * - Floating elevated M3E action card directly below (aligned to message side)
- * - Pairs with Modifier.blur(18.dp) on the underlying chat surface (API 31+)
+ * Material 3 Expressive Google Messages long-press overlay:
+ * - Intercepts system Back via [BackHandler] so Back dismisses the overlay instead of exiting chat
+ * - Floating reaction pill above the highlighted message bubble
+ * - Two segmented M3E action capsules (24.dp outer / 6.dp inner, 2.dp gap): primary actions on top,
+ *   destructive actions tinted `error` in a separate lower capsule.
  */
 @Composable
 fun CascadingMessageContextMenu(
@@ -92,6 +93,8 @@ fun CascadingMessageContextMenu(
     onRevokeForEveryone: () -> Unit = {},
     onInfo: () -> Unit = {}
 ) {
+    BackHandler(enabled = true, onBack = onDismiss)
+
     val reducedMotion = LocalReducedMotion.current
     val haptic = LocalHapticFeedback.current
     var showMoreEmojis by remember { mutableStateOf(false) }
@@ -115,6 +118,7 @@ fun CascadingMessageContextMenu(
 
     val activeEmojis = if (showMoreEmojis) GoogleMessagesMoreReactions else GoogleMessagesPrimaryReactions
     val bubbleAlignment = if (fromMe) Alignment.End else Alignment.Start
+    val outlineBorder = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
     Box(
         modifier = Modifier
@@ -138,7 +142,7 @@ fun CascadingMessageContextMenu(
                 ),
             horizontalAlignment = bubbleAlignment
         ) {
-            // 1. Floating reaction bar (1:1 Google Messages white/surfaceContainerLowest pill)
+            // 1. Floating reaction pill
             Surface(
                 modifier = Modifier
                     .graphicsLayer {
@@ -147,8 +151,9 @@ fun CascadingMessageContextMenu(
                         alpha = overlayAlpha.value
                     },
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shadowElevation = 8.dp
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = outlineBorder,
+                shadowElevation = 6.dp
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -246,113 +251,143 @@ fun CascadingMessageContextMenu(
 
             Spacer(Modifier.height(10.dp))
 
-            // 3. Floating Material 3 Expressive action card directly beneath bubble
-            Surface(
+            // 2. M3 Expressive segmented action cards (24.dp outer / 6.dp inner, 2.dp gap)
+            Column(
                 modifier = Modifier
-                    .width(224.dp)
+                    .width(232.dp)
                     .graphicsLayer {
                         alpha = overlayAlpha.value
                         scaleX = 0.94f + 0.06f * overlayAlpha.value
                         scaleY = 0.94f + 0.06f * overlayAlpha.value
                     },
-                shape = RoundedCornerShape(WhatsForkRadii.ContextMenu),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shadowElevation = 8.dp
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                    if (!primaryUrl.isNullOrBlank() && onOpenLink != null) {
-                        ContextMenuRow(
-                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            label = "Open link",
-                            onClick = {
-                                onOpenLink(primaryUrl)
-                                onDismiss()
-                            }
-                        )
-                    }
-                    if (!primaryUrl.isNullOrBlank() && onCopyLink != null) {
-                        ContextMenuRow(
-                            icon = Icons.Rounded.Link,
-                            label = "Copy link",
-                            onClick = {
-                                onCopyLink(primaryUrl)
-                                onDismiss()
-                            }
-                        )
-                    }
-                    ContextMenuRow(
-                        icon = Icons.AutoMirrored.Rounded.Reply,
-                        label = "Reply",
-                        onClick = {
-                            onReply()
-                            onDismiss()
+                // Top capsule: Primary actions
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(
+                        topStart = 24.dp,
+                        topEnd = 24.dp,
+                        bottomStart = 6.dp,
+                        bottomEnd = 6.dp
+                    ),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = outlineBorder,
+                    shadowElevation = 4.dp
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                        if (!primaryUrl.isNullOrBlank() && onOpenLink != null) {
+                            ContextMenuRow(
+                                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                label = "Open link",
+                                onClick = {
+                                    onOpenLink(primaryUrl)
+                                    onDismiss()
+                                }
+                            )
                         }
-                    )
-                    if (canVotePoll && onVotePoll != null) {
-                        ContextMenuRow(
-                            icon = Icons.Rounded.Poll,
-                            label = "Vote on poll",
-                            onClick = {
-                                onVotePoll()
-                                onDismiss()
-                            }
-                        )
-                    }
-                    if (onToggleStar != null) {
-                        ContextMenuRow(
-                            icon = if (isStarred) Icons.Rounded.Star else Icons.Outlined.StarOutline,
-                            label = if (isStarred) "Unstar" else "Star",
-                            onClick = {
-                                onToggleStar()
-                                onDismiss()
-                            }
-                        )
-                    }
-                    ContextMenuRow(
-                        icon = Icons.Outlined.ContentCopy,
-                        label = "Copy",
-                        onClick = {
-                            onCopy()
-                            onDismiss()
+                        if (!primaryUrl.isNullOrBlank() && onCopyLink != null) {
+                            ContextMenuRow(
+                                icon = Icons.Rounded.Link,
+                                label = "Copy link",
+                                onClick = {
+                                    onCopyLink(primaryUrl)
+                                    onDismiss()
+                                }
+                            )
                         }
-                    )
-                    if (canEdit) {
                         ContextMenuRow(
-                            icon = Icons.Outlined.Edit,
-                            label = "Edit",
+                            icon = Icons.AutoMirrored.Rounded.Reply,
+                            label = "Reply",
                             onClick = {
-                                onEdit()
+                                onReply()
                                 onDismiss()
                             }
                         )
-                    }
-                    ContextMenuRow(
-                        icon = Icons.Outlined.Delete,
-                        label = "Delete",
-                        onClick = {
-                            onDelete()
-                            onDismiss()
+                        if (canVotePoll && onVotePoll != null) {
+                            ContextMenuRow(
+                                icon = Icons.Rounded.Poll,
+                                label = "Vote on poll",
+                                onClick = {
+                                    onVotePoll()
+                                    onDismiss()
+                                }
+                            )
                         }
-                    )
-                    if (canRevoke) {
                         ContextMenuRow(
-                            icon = Icons.Outlined.DeleteForever,
-                            label = "Delete for everyone",
+                            icon = Icons.Outlined.ContentCopy,
+                            label = "Copy",
+                            onClick = {
+                                onCopy()
+                                onDismiss()
+                            }
+                        )
+                        if (onToggleStar != null) {
+                            ContextMenuRow(
+                                icon = if (isStarred) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+                                label = if (isStarred) "Unstar" else "Star",
+                                onClick = {
+                                    onToggleStar()
+                                    onDismiss()
+                                }
+                            )
+                        }
+                        if (canEdit) {
+                            ContextMenuRow(
+                                icon = Icons.Outlined.Edit,
+                                label = "Edit",
+                                onClick = {
+                                    onEdit()
+                                    onDismiss()
+                                }
+                            )
+                        }
+                        ContextMenuRow(
+                            icon = Icons.Outlined.Info,
+                            label = "Info",
+                            onClick = {
+                                onDismiss()
+                                onInfo()
+                            }
+                        )
+                    }
+                }
+
+                // Bottom capsule: Destructive actions tinted error
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(
+                        topStart = 6.dp,
+                        topEnd = 6.dp,
+                        bottomStart = 24.dp,
+                        bottomEnd = 24.dp
+                    ),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = outlineBorder,
+                    shadowElevation = 4.dp
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                        ContextMenuRow(
+                            icon = Icons.Outlined.Delete,
+                            label = "Delete",
                             isDestructive = true,
                             onClick = {
-                                onRevokeForEveryone()
+                                onDelete()
                                 onDismiss()
                             }
                         )
-                    }
-                    ContextMenuRow(
-                        icon = Icons.Outlined.Info,
-                        label = "Info",
-                        onClick = {
-                            onDismiss()
-                            onInfo()
+                        if (canRevoke) {
+                            ContextMenuRow(
+                                icon = Icons.Outlined.DeleteForever,
+                                label = "Delete for everyone",
+                                isDestructive = true,
+                                onClick = {
+                                    onRevokeForEveryone()
+                                    onDismiss()
+                                }
+                            )
                         }
-                    )
+                    }
                 }
             }
         }
@@ -370,19 +405,19 @@ private fun ContextMenuRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 46.dp)
             .bouncyPress(0.97f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 18.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(20.dp),
             tint = tint
         )
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(14.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,

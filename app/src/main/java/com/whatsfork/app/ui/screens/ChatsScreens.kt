@@ -54,7 +54,20 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Dialpad
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Description
@@ -101,6 +114,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -161,6 +175,8 @@ fun ChatsRoot(
     val inSelectionMode = selectedJids.isNotEmpty()
     var isInlineSearchOpen by remember { mutableStateOf(false) }
     var inlineSearchQuery by remember { mutableStateOf("") }
+    var isNumericKeypad by remember { mutableStateOf(false) }
+    var showSelectionOverflow by remember { mutableStateOf(false) }
     var searchFilterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Unread, 2=Groups
 
     BackHandler(enabled = isInlineSearchOpen) {
@@ -263,6 +279,36 @@ fun ChatsRoot(
                             tint = MaterialTheme.colorScheme.error
                         )
                     }
+                    Box {
+                        IconButton(onClick = { showSelectionOverflow = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More selection options",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showSelectionOverflow,
+                            onDismissRequest = { showSelectionOverflow = false },
+                            shape = RoundedCornerShape(24.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Select all") },
+                                onClick = {
+                                    showSelectionOverflow = false
+                                    selectedJids = chats.map { it.jid }.toSet()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Clear selection") },
+                                onClick = {
+                                    showSelectionOverflow = false
+                                    selectedJids = emptySet()
+                                }
+                            )
+                        }
+                    }
                 } else {
                     AnimatedContent(
                         targetState = isInlineSearchOpen,
@@ -302,6 +348,7 @@ fun ChatsRoot(
                                         onClick = {
                                             isInlineSearchOpen = false
                                             inlineSearchQuery = ""
+                                            isNumericKeypad = false
                                             searchFilterTab = 0
                                             keyboardController?.hide()
                                         }
@@ -329,6 +376,10 @@ fun ChatsRoot(
                                             value = inlineSearchQuery,
                                             onValueChange = { inlineSearchQuery = it },
                                             singleLine = true,
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = if (isNumericKeypad) KeyboardType.Phone else KeyboardType.Text,
+                                                imeAction = ImeAction.Search
+                                            ),
                                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                                 color = MaterialTheme.colorScheme.onSurface
                                             ),
@@ -347,6 +398,19 @@ fun ChatsRoot(
                                             )
                                         }
                                     }
+                                    IconButton(
+                                        onClick = {
+                                            isNumericKeypad = !isNumericKeypad
+                                            inlineSearchFocusRequester.requestFocus()
+                                            keyboardController?.show()
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isNumericKeypad) Icons.Rounded.Keyboard else Icons.Rounded.Dialpad,
+                                            contentDescription = if (isNumericKeypad) "Switch to text keyboard" else "Open number keypad",
+                                            tint = if (isNumericKeypad) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -357,8 +421,6 @@ fun ChatsRoot(
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onDiagnosticsClick)
                                         .padding(horizontal = 4.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -645,43 +707,105 @@ fun ChatsRoot(
 
                         if (showPhoneDirectRow) {
                             item(key = "inline_new_chat_phone") {
-                                val targetJid = "$digitsOnly@s.whatsapp.net"
-                                val formattedNum = ContactPhoneFormatter.formatPhoneNumber(digitsOnly, isLid = false)
+                                val normalizedDigits = if (digitsOnly.length == 10 && digitsOnly[0] in '6'..'9') {
+                                    "91$digitsOnly"
+                                } else {
+                                    digitsOnly
+                                }
+                                val targetJid = "$normalizedDigits@s.whatsapp.net"
+                                val formattedNum = ContactPhoneFormatter.formatPhoneNumber(normalizedDigits, isLid = false)
+                                val dialContext = LocalContext.current
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                                        .clickable {
-                                            isInlineSearchOpen = false
-                                            inlineSearchQuery = ""
-                                            searchFilterTab = 0
-                                            keyboardController?.hide()
-                                            onChatClick(targetJid)
-                                        },
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PersonAdd,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Start new chat with $formattedNum",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                            Text(
-                                                text = "Message directly on WhatsApp",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                            )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Surface(
+                                                modifier = Modifier.size(44.dp),
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Person,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = formattedNum,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "Direct number",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    runCatching {
+                                                        dialContext.startActivity(
+                                                            Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$normalizedDigits"))
+                                                        )
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .bouncyPress(0.95f),
+                                                shape = CircleShape
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Call,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Call")
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    isInlineSearchOpen = false
+                                                    inlineSearchQuery = ""
+                                                    isNumericKeypad = false
+                                                    searchFilterTab = 0
+                                                    keyboardController?.hide()
+                                                    onChatClick(targetJid)
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .bouncyPress(0.95f),
+                                                shape = CircleShape
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ChatBubbleOutline,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Message")
+                                            }
                                         }
                                     }
                                 }
@@ -956,7 +1080,7 @@ fun ChatRow(
             isSelected -> 28.dp
             else -> 0.dp
         },
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "chat_row_corner"
     )
     Row(
@@ -966,7 +1090,7 @@ fun ChatRow(
                 horizontal = if (isSelected || rowPressed) 8.dp else 0.dp,
                 vertical = if (isSelected) 2.dp else 0.dp
             )
-            .clip(RoundedCornerShape(rowCorner))
+            .clip(RoundedCornerShape(rowCorner.coerceAtLeast(0.dp)))
             .background(
                 when {
                     isSelected -> MaterialTheme.colorScheme.surfaceContainerHigh

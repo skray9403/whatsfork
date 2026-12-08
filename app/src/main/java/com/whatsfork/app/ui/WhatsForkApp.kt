@@ -1090,6 +1090,21 @@ fun WhatsForkApp(
                                     bundledStatuses = authorBundle,
                                     resolveLocalPath = { sid -> app.syncRepository.statusImageFile(sid)?.absolutePath },
                                     imagePath = app.syncRepository.statusImageFile(route.status.id)?.absolutePath,
+                                    isAuthorMuted = route.status.authorJid in prefs.mutedStatusJids,
+                                    onToggleMuteAuthor = if (!route.status.isMine) {
+                                        { muted ->
+                                            scope.launch {
+                                                app.prefsRepository.setStatusMuted(route.status.authorJid, muted)
+                                                app.syncRepository.setStatusMutedRemote(route.status.authorJid, muted)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (muted) "Muted ${route.status.authorName}'s updates"
+                                                    else "Unmuted ${route.status.authorName}'s updates",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    } else null,
                                     onEnsureMedia = { sid ->
                                         app.syncRepository.ensureStatusMediaDownloaded(sid)?.absolutePath
                                     },

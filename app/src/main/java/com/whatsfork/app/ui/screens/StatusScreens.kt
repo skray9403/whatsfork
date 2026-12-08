@@ -556,6 +556,8 @@ fun StatusViewerOverlay(
     onEnsureMedia: (suspend (String) -> String?)? = null,
     onSaveToGallery: ((String) -> Unit)? = null,
     onOpenExternalVideo: ((String) -> Unit)? = null,
+    isAuthorMuted: Boolean = false,
+    onToggleMuteAuthor: ((Boolean) -> Unit)? = null,
     onDelete: ((String) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -865,6 +867,19 @@ fun StatusViewerOverlay(
                         style = MaterialTheme.typography.labelSmall,
                         color = subFgColor
                     )
+                }
+                if (!activeStatus.isMine && onToggleMuteAuthor != null) {
+                    IconButton(onClick = { onToggleMuteAuthor(!isAuthorMuted) }) {
+                        Icon(
+                            imageVector = if (isAuthorMuted) {
+                                Icons.Outlined.NotificationsActive
+                            } else {
+                                Icons.Outlined.NotificationsOff
+                            },
+                            contentDescription = if (isAuthorMuted) "Unmute status updates" else "Mute status updates",
+                            tint = fgColor
+                        )
+                    }
                 }
                 if (mediaFile != null && onSaveToGallery != null) {
                     IconButton(onClick = { onSaveToGallery(mediaFile.absolutePath) }) {

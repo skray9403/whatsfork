@@ -32,6 +32,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -398,16 +399,20 @@ fun ChatDetailScreen(
                             onDismissRequest = { showOverflowMenu = false },
                             shape = RoundedCornerShape(24.dp),
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shadowElevation = 6.dp
+                            shadowElevation = 2.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            )
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Media, docs & links") },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onOpenMediaDocsLinks()
-                                }
-                            )
-                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
                                 text = { Text("Details") },
                                 onClick = {
                                     showOverflowMenu = false
@@ -415,6 +420,31 @@ fun ChatDetailScreen(
                                 }
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoLibrary,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                text = { Text("Media, docs & links") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenMediaDocsLinks()
+                                }
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Poll,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
                                 text = { Text("Create poll") },
                                 onClick = {
                                     showOverflowMenu = false
@@ -737,28 +767,32 @@ fun ChatDetailScreen(
                         }
                     }
 
-                    // Floating Composer with Content-Aware Feathered Gradient Vignette (zero hard clip line)
-                    val vignetteBase = if (hasWallpaper) {
-                        if (isDarkSurface) Color(0xFF0E0E10) else Color(0xFFF6F6F2)
-                    } else {
-                        sheetSurfaceColor
-                    }
+                    // Floating Composer with seamless sheet-matched fade (zero dark cutoff bar)
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .background(
-                                Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to Color.Transparent,
-                                        0.42f to vignetteBase.copy(alpha = if (hasWallpaper) 0.22f else 0.28f),
-                                        0.78f to vignetteBase.copy(alpha = if (hasWallpaper) 0.48f else 0.54f),
-                                        1.0f to vignetteBase.copy(alpha = if (hasWallpaper) 0.64f else 0.72f)
+                                if (hasWallpaper) {
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.Transparent,
+                                            1.0f to Color.Transparent
+                                        )
                                     )
-                                )
+                                } else {
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.Transparent,
+                                            0.35f to sheetSurfaceColor.copy(alpha = 0.78f),
+                                            0.65f to sheetSurfaceColor,
+                                            1.0f to sheetSurfaceColor
+                                        )
+                                    )
+                                }
                             )
                             .navigationBarsPadding()
-                            .padding(start = 12.dp, end = 12.dp, top = 26.dp, bottom = 8.dp)
+                            .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)
                     ) {
                         Column(
                             modifier = Modifier
@@ -776,7 +810,7 @@ fun ChatDetailScreen(
                                         .heightIn(min = 52.dp),
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.errorContainer,
-                                    shadowElevation = 3.dp
+                                    shadowElevation = 0.dp
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -808,7 +842,7 @@ fun ChatDetailScreen(
                                     modifier = composerFabModifier.size(52.dp),
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.primary,
-                                    shadowElevation = 3.dp,
+                                    shadowElevation = 0.dp,
                                     onClick = {
                                         val rec = recorder.stop()
                                         isRecording = false
@@ -835,7 +869,11 @@ fun ChatDetailScreen(
                                         ),
                                     shape = RoundedCornerShape(28.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    shadowElevation = 3.dp
+                                    shadowElevation = 0.dp,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    )
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         val activeBannerTitle = when {
@@ -1065,7 +1103,7 @@ fun ChatDetailScreen(
                                         .bouncyPress(0.90f),
                                     shape = CircleShape,
                                     color = actionBg,
-                                    shadowElevation = 3.dp,
+                                    shadowElevation = 0.dp,
                                     onClick = {
                                         if (hasText) {
                                             val trimmed = draftText.trim()
@@ -1156,7 +1194,7 @@ fun ChatDetailScreen(
                                                 .fillMaxWidth()
                                                 .height(trackedTrayHeightDp),
                                             shape = RoundedCornerShape(24.dp),
-                                            color = MaterialTheme.colorScheme.surfaceContainerLow
+                                            color = MaterialTheme.colorScheme.surfaceContainer
                                         ) {
                                             Column(
                                                 modifier = Modifier
@@ -1169,13 +1207,13 @@ fun ChatDetailScreen(
                                                     horizontalArrangement = Arrangement.SpaceEvenly
                                                 ) {
                                                     InlineTrayAction(
-                                                        label = "Emoji",
-                                                        icon = Icons.Outlined.SentimentSatisfied,
+                                                        label = "Gallery",
+                                                        icon = Icons.Rounded.PhotoLibrary,
                                                         bg = MaterialTheme.colorScheme.primaryContainer,
                                                         fg = MaterialTheme.colorScheme.onPrimaryContainer,
                                                         onClick = {
-                                                            keyboardController?.hide()
-                                                            activeInlineTray = 2
+                                                            activeInlineTray = 0
+                                                            showInAppMediaPicker = true
                                                         }
                                                     )
                                                     InlineTrayAction(
@@ -1185,17 +1223,19 @@ fun ChatDetailScreen(
                                                         fg = MaterialTheme.colorScheme.onSecondaryContainer,
                                                         onClick = {
                                                             activeInlineTray = 0
-                                                            showInAppMediaPicker = true
+                                                            visualMediaPicker.launch(
+                                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                                            )
                                                         }
                                                     )
                                                     InlineTrayAction(
-                                                        label = "Gallery",
-                                                        icon = Icons.Rounded.PhotoLibrary,
+                                                        label = "Files",
+                                                        icon = Icons.Rounded.Description,
                                                         bg = MaterialTheme.colorScheme.tertiaryContainer,
                                                         fg = MaterialTheme.colorScheme.onTertiaryContainer,
                                                         onClick = {
                                                             activeInlineTray = 0
-                                                            showInAppMediaPicker = true
+                                                            documentPicker.launch(arrayOf("*/*"))
                                                         }
                                                     )
                                                 }
@@ -1204,13 +1244,13 @@ fun ChatDetailScreen(
                                                     horizontalArrangement = Arrangement.SpaceEvenly
                                                 ) {
                                                     InlineTrayAction(
-                                                        label = "Files",
-                                                        icon = Icons.Rounded.Description,
+                                                        label = "Emoji",
+                                                        icon = Icons.Outlined.SentimentSatisfied,
                                                         bg = MaterialTheme.colorScheme.surfaceContainerHighest,
                                                         fg = MaterialTheme.colorScheme.onSurface,
                                                         onClick = {
-                                                            activeInlineTray = 0
-                                                            documentPicker.launch(arrayOf("*/*"))
+                                                            keyboardController?.hide()
+                                                            activeInlineTray = 2
                                                         }
                                                     )
                                                     InlineTrayAction(
@@ -1221,18 +1261,6 @@ fun ChatDetailScreen(
                                                         onClick = {
                                                             activeInlineTray = 0
                                                             showPollDialog = true
-                                                        }
-                                                    )
-                                                    InlineTrayAction(
-                                                        label = "Picker",
-                                                        icon = Icons.Outlined.Image,
-                                                        bg = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                                        fg = MaterialTheme.colorScheme.onSurface,
-                                                        onClick = {
-                                                            activeInlineTray = 0
-                                                            visualMediaPicker.launch(
-                                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                                            )
                                                         }
                                                     )
                                                 }
