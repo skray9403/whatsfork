@@ -513,18 +513,18 @@ impl EventHandler for WorkerEventHandler {
                         continue;
                     }
 
-                    let raw_conv_jid = conv.id.clone();
+                    let raw_conv_jid = conv.id.as_str();
                     let is_group = raw_conv_jid.ends_with("@g.us");
                     let resolved_pn = lid_to_pn
-                        .get(&raw_conv_jid)
+                        .get(raw_conv_jid)
                         .map(|s| s.as_str())
                         .or(conv.pn_jid.as_deref().filter(|s| !s.is_empty()))
-                        .unwrap_or(&raw_conv_jid);
+                        .unwrap_or(raw_conv_jid);
                     // Canonicalize @lid chats to @s.whatsapp.net whenever mapping is known
                     let chat_jid = if raw_conv_jid.ends_with("@lid") && resolved_pn.ends_with("@s.whatsapp.net") {
                         resolved_pn.to_string()
                     } else {
-                        raw_conv_jid
+                        raw_conv_jid.to_string()
                     };
                     let phone = resolved_pn.split('@').next().unwrap_or("").to_string();
                     let display_name = conv
