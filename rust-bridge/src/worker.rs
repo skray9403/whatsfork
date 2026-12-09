@@ -19,6 +19,8 @@ use tokio::runtime::Runtime;
 use whatsapp_rust::bot::{Bot, BotHandle};
 use whatsapp_rust::client::Client;
 use whatsapp_rust::download::MediaType;
+use whatsapp_rust::wacore::types::message_ref::{MessageId, MessageRef};
+use whatsapp_rust::{MediaRetryResult, MediaReuploadRequest};
 use whatsapp_rust::media::{
     AudioOptions, DocumentOptions, ImageOptions, VideoOptions, audio_message, document_message,
     image_message, video_message,
@@ -1297,8 +1299,10 @@ impl BridgeRuntime {
                     let file = std::fs::File::create(&dest)
                         .with_context(|| format!("failed to create {dest}"))?;
                     let mut fallback_thumb: Option<&[u8]> = None;
+                    let mut media_key_bytes: Option<&[u8]> = None;
                     let dl_res = if let Some(img) = inner.image_message.as_option() {
                         fallback_thumb = img.jpeg_thumbnail.as_deref().filter(|b| !b.is_empty());
+                        media_key_bytes = img.media_key.as_deref();
                         client
                             .download_to_writer(img, file, Default::default())
                             .await
@@ -1306,24 +1310,28 @@ impl BridgeRuntime {
                             .map_err(anyhow::Error::from)
                     } else if let Some(vid) = inner.video_message.as_option() {
                         fallback_thumb = vid.jpeg_thumbnail.as_deref().filter(|b| !b.is_empty());
+                        media_key_bytes = vid.media_key.as_deref();
                         client
                             .download_to_writer(vid, file, Default::default())
                             .await
                             .map(|_| ())
                             .map_err(anyhow::Error::from)
                     } else if let Some(doc) = inner.document_message.as_option() {
+                        media_key_bytes = doc.media_key.as_deref();
                         client
                             .download_to_writer(doc, file, Default::default())
                             .await
                             .map(|_| ())
                             .map_err(anyhow::Error::from)
                     } else if let Some(aud) = inner.audio_message.as_option() {
+                        media_key_bytes = aud.media_key.as_deref();
                         client
                             .download_to_writer(aud, file, Default::default())
                             .await
                             .map(|_| ())
                             .map_err(anyhow::Error::from)
                     } else if let Some(stk) = inner.sticker_message.as_option() {
+                        media_key_bytes = stk.media_key.as_deref();
                         client
                             .download_to_writer(stk, file, Default::default())
                             .await
@@ -1332,7 +1340,107 @@ impl BridgeRuntime {
                     } else {
                         Err(anyhow!("message contains no downloadable media"))
                     };
-                    if let Err(err) = dl_res {
+                    let mut final_res = dl_res;
+                    if final_res.is_err() {
+                        // Expired CDN URL: ask primary phone to re-upload via WhatsApp MediaRetry receipt
+                        if let (Some(chat_str), Some(msg_id_str), Some(key_slice)) = (
+                            cmd.chat_jid.as_deref().filter(|s| !s.is_empty()),
+                            cmd.target_msg_id.as_deref().filter(|s| !s.is_empty()),
+                            media_key_bytes.filter(|b| b.len() == 32),
+                        ) {
+                            if let (Ok(chat_jid), Ok(msg_id)) =
+                                (chat_str.parse::<Jid>(), MessageId::new(msg_id_str))
+                            {
+                                let from_me = cmd.target_from_me.unwrap_or(false);
+                                let sender_parsed = cmd
+                                    .sender_jid
+                                    .as_deref()
+                                    .filter(|s| !s.is_empty())
+                                    .and_then(|s| s.parse::<Jid>().ok())
+                                    .filter(|j| !j.user.is_empty());
+                                if let Ok(target) = MessageRef::new(
+                                    &chat_jid,
+                                    msg_id,
+                                    sender_parsed.as_ref(),
+                                    from_me,
+                                ) {
+                                    let mut key_arr = [0u8; 32];
+                                    key_arr.copy_from_slice(key_slice);
+                                    let req = MediaReuploadRequest {
+                                        target,
+                                        media_key: &key_arr,
+                                    };
+                                    log::info!(
+                                        "DOWNLOAD_MEDIA: requesting media reupload for msg={msg_id_str} chat={chat_str}"
+                                    );
+                                    match client.media_reupload().request(&req).await {
+                                        Ok(MediaRetryResult::Success { direct_path }) => {
+                                            log::info!(
+                                                "DOWNLOAD_MEDIA: media reupload succeeded for msg={msg_id_str}, retrying CDN download"
+                                            );
+                                            if let Ok(retry_file) = std::fs::File::create(&dest) {
+                                                final_res = if let Some(img) = inner.image_message.as_option() {
+                                                    let mut updated = img.clone();
+                                                    updated.direct_path = Some(direct_path);
+                                                    updated.url = None;
+                                                    client
+                                                        .download_to_writer(&updated, retry_file, Default::default())
+                                                        .await
+                                                        .map(|_| ())
+                                                        .map_err(anyhow::Error::from)
+                                                } else if let Some(vid) = inner.video_message.as_option() {
+                                                    let mut updated = vid.clone();
+                                                    updated.direct_path = Some(direct_path);
+                                                    updated.url = None;
+                                                    client
+                                                        .download_to_writer(&updated, retry_file, Default::default())
+                                                        .await
+                                                        .map(|_| ())
+                                                        .map_err(anyhow::Error::from)
+                                                } else if let Some(doc) = inner.document_message.as_option() {
+                                                    let mut updated = doc.clone();
+                                                    updated.direct_path = Some(direct_path);
+                                                    updated.url = None;
+                                                    client
+                                                        .download_to_writer(&updated, retry_file, Default::default())
+                                                        .await
+                                                        .map(|_| ())
+                                                        .map_err(anyhow::Error::from)
+                                                } else if let Some(aud) = inner.audio_message.as_option() {
+                                                    let mut updated = aud.clone();
+                                                    updated.direct_path = Some(direct_path);
+                                                    updated.url = None;
+                                                    client
+                                                        .download_to_writer(&updated, retry_file, Default::default())
+                                                        .await
+                                                        .map(|_| ())
+                                                        .map_err(anyhow::Error::from)
+                                                } else if let Some(stk) = inner.sticker_message.as_option() {
+                                                    let mut updated = stk.clone();
+                                                    updated.direct_path = Some(direct_path);
+                                                    updated.url = None;
+                                                    client
+                                                        .download_to_writer(&updated, retry_file, Default::default())
+                                                        .await
+                                                        .map(|_| ())
+                                                        .map_err(anyhow::Error::from)
+                                                } else {
+                                                    Err(anyhow!("message contains no downloadable media"))
+                                                };
+                                            }
+                                        }
+                                        Ok(other) => {
+                                            log::warn!("DOWNLOAD_MEDIA: media reupload status={other:?}");
+                                        }
+                                        Err(re_err) => {
+                                            log::warn!("DOWNLOAD_MEDIA: media reupload failed: {re_err}");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Err(err) = final_res {
                         if let Some(thumb_bytes) = fallback_thumb {
                             std::fs::write(&dest, thumb_bytes)
                                 .with_context(|| format!("failed writing fallback thumbnail to {dest}"))?;

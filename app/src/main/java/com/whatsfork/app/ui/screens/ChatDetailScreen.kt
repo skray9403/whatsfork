@@ -224,6 +224,8 @@ fun ChatDetailScreen(
     onBack: () -> Unit,
     avatarPath: String? = null,
     onRequestAvatar: () -> Unit = {},
+    avatarPaths: Map<String, String> = emptyMap(),
+    onRequestSenderAvatar: (String) -> Unit = {},
     wallpaperUri: String? = null,
     typingState: String? = null,
     presence: PresenceInfo? = null,
@@ -562,8 +564,8 @@ fun ChatDetailScreen(
                                     }
                                 }
                             ) { index, msg ->
-                                // Auto-download visible incoming photos so chats feel like Google Photos
-                                LaunchedEffect(msg.clientMsgId, msg.mediaPath, msg.mediaDecryptProgress) {
+                                // Auto-download visible photos at most once per session (keyed ONLY by clientMsgId so expired media never flickers)
+                                LaunchedEffect(msg.clientMsgId) {
                                     if (
                                         (msg.mediaType == "image" || msg.mediaType == "sticker") &&
                                         msg.mediaPath == null &&
@@ -574,15 +576,20 @@ fun ChatDetailScreen(
                                     }
                                 }
 
+                                val isGroupChat = chat?.isGroup == true
                                 val newer = newestFirst.getOrNull(index - 1)
                                 val older = newestFirst.getOrNull(index + 1)
-                                val clusteredBottom = newer != null &&
+                                val sameSenderNewer = newer != null &&
                                     newer.fromMe == msg.fromMe &&
-                                    !newer.isUnsupportedCall &&
-                                    isSameDay(msg.timestampMs, newer.timestampMs)
-                                val clusteredTop = older != null &&
+                                    (msg.fromMe || !isGroupChat || newer.senderJid == msg.senderJid)
+                                val sameSenderOlder = older != null &&
                                     older.fromMe == msg.fromMe &&
-                                    !older.isUnsupportedCall &&
+                                    (msg.fromMe || !isGroupChat || older.senderJid == msg.senderJid)
+                                val clusteredBottom = sameSenderNewer &&
+                                    !newer!!.isUnsupportedCall &&
+                                    isSameDay(msg.timestampMs, newer.timestampMs)
+                                val clusteredTop = sameSenderOlder &&
+                                    !older!!.isUnsupportedCall &&
                                     isSameDay(msg.timestampMs, older.timestampMs)
 
                                 val showDateHeader = older == null || !isSameDay(msg.timestampMs, older.timestampMs)
@@ -754,7 +761,11 @@ fun ChatDetailScreen(
                                                 isClusteredBottom = clusteredBottom,
                                                 isPlayingVoice = playingMsgId == msg.clientMsgId,
                                                 quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
-                                                showSenderName = chat?.isGroup == true,
+                                                showSenderName = isGroupChat,
+                                                senderAvatarPath = if (isGroupChat && !msg.fromMe) avatarPaths[msg.senderJid] else null,
+                                                onRequestSenderAvatar = if (isGroupChat && !msg.fromMe && msg.senderJid.isNotBlank()) {
+                                                    { onRequestSenderAvatar(msg.senderJid) }
+                                                } else null,
                                                 isLatestOutgoing = isInLatestOutgoingCluster,
                                                 isStarred = (msg.serverMsgId ?: msg.clientMsgId) in starredMessageIds,
                                                 onBubbleTapOrLongPress = { selectedContextMsg = msg },

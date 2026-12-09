@@ -187,6 +187,9 @@ fun WhatsForkApp(
             }
             if (file == null) {
                 val rawErr = result.exceptionOrNull()?.message.orEmpty()
+                if (rawErr.contains("already in progress", ignoreCase = true)) {
+                    return@launch
+                }
                 val friendly = when {
                     rawErr.contains("404") ||
                         rawErr.contains("410") ||
@@ -520,6 +523,8 @@ fun WhatsForkApp(
                                                     showBackPill = false,
                                                     avatarPath = avatarPaths[selectedJid],
                                                     onRequestAvatar = { app.syncRepository.ensureAvatarLoaded(selectedJid, preview = true) },
+                                                    avatarPaths = avatarPaths,
+                                                    onRequestSenderAvatar = { senderJid -> app.syncRepository.ensureAvatarLoaded(senderJid, preview = true) },
                                                     wallpaperUri = prefs.effectiveWallpaperForChat(selectedJid),
                                                     typingState = typingByChat[selectedJid],
                                                     presence = presenceByChat[selectedJid],
@@ -693,6 +698,8 @@ fun WhatsForkApp(
                                     messages = msgs,
                                     avatarPath = avatarPaths[route.chatJid],
                                     onRequestAvatar = { app.syncRepository.ensureAvatarLoaded(route.chatJid, preview = true) },
+                                    avatarPaths = avatarPaths,
+                                    onRequestSenderAvatar = { senderJid -> app.syncRepository.ensureAvatarLoaded(senderJid, preview = true) },
                                     typingState = typingByChat[route.chatJid],
                                     presence = presenceByChat[route.chatJid],
                                     onSendMessage = { text, replyTo ->
@@ -716,7 +723,7 @@ fun WhatsForkApp(
                                         scope.launch { app.syncRepository.enqueueOutgoingMedia(route.chatJid, uri, kind, caption, hd) }
                                     },
                                     onAutoDownloadMedia = { m ->
-                                        scope.launch { app.syncRepository.downloadMedia(m) }
+                                        scope.launch { app.syncRepository.autoDownloadMediaOnce(m) }
                                     },
                                     composerPillModifier = Modifier.sharedBounds(
                                         rememberSharedContentState(key = "dock_to_composer_pill"),

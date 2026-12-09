@@ -101,7 +101,14 @@ object ContactPhoneFormatter {
         if (trimmed.isNotEmpty() && !isUnformattedNumericName(trimmed)) {
             return trimmed
         }
-        val candidate = phoneNumber.ifBlank { trimmed.ifBlank { jid.substringBefore("@") } }
-        return formatPhoneNumber(candidate, isLid = isLid)
+        val phoneDigits = extractDigits(phoneNumber)
+        val hasRealPhone = phoneDigits.length in 7..13 && !phoneNumber.endsWith("@lid")
+        if (hasRealPhone) {
+            return formatPhoneNumber(phoneNumber, isLid = false)
+        }
+        val candidate = trimmed.ifBlank { jid.substringBefore("@") }
+        val candidateDigits = extractDigits(candidate)
+        val treatAsLid = isLid && (candidate.endsWith("@lid") || candidateDigits.length >= 14)
+        return formatPhoneNumber(candidate, isLid = treatAsLid)
     }
 }

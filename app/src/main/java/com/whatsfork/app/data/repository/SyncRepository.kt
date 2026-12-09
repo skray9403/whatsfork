@@ -1545,20 +1545,35 @@ class SyncRepository(
                     }?.senderName
             } else null
 
+            val existingIsRealName = existing.displayName.isNotBlank() &&
+                !existing.displayName.startsWith("WhatsApp User", ignoreCase = true) &&
+                !ContactPhoneFormatter.isUnformattedNumericName(existing.displayName) &&
+                !existing.displayName.startsWith("+")
+            val mappedPnDigits = ContactPhoneFormatter.extractDigits(mappedPn)
+            val validMappedPn = mappedPn?.takeIf { !it.endsWith("@lid") && mappedPnDigits.length in 7..13 }
             val bestName = when {
                 !contactMatch.isNullOrBlank() -> contactMatch
+                existingIsRealName -> existing.displayName
                 !msgSenderFallback.isNullOrBlank() -> msgSenderFallback
-                !mappedPn.isNullOrBlank() -> ContactPhoneFormatter.formatPhoneNumber(mappedPn, isLid = false)
+                !validMappedPn.isNullOrBlank() -> ContactPhoneFormatter.formatPhoneNumber(validMappedPn, isLid = false)
                 else -> ""
             }
-            val bestPhone = if (phoneCandidate.isNotBlank() && !phoneCandidate.endsWith("@lid")) {
+            val phoneCandDigits = ContactPhoneFormatter.extractDigits(phoneCandidate)
+            val bestPhone = if (phoneCandidate.isNotBlank() && !phoneCandidate.endsWith("@lid") && phoneCandDigits.length in 7..13) {
                 ContactPhoneFormatter.formatPhoneNumber(phoneCandidate, isLid = false)
             } else {
                 existing.phoneNumber
             }
 
-            if (bestName.isNotBlank() && (bestName != existing.displayName || bestPhone != existing.phoneNumber)) {
-                db.chatDao().upsertChats(listOf(existing.copy(displayName = bestName, phoneNumber = bestPhone)))
+            if ((bestName.isNotBlank() && bestName != existing.displayName) || (bestPhone.isNotBlank() && bestPhone != existing.phoneNumber)) {
+                db.chatDao().upsertChats(
+                    listOf(
+                        existing.copy(
+                            displayName = bestName.ifBlank { existing.displayName },
+                            phoneNumber = bestPhone
+                        )
+                    )
+                )
                 resolvedCount++
             }
             if (contactMatch.isNullOrBlank() && (
@@ -1598,23 +1613,30 @@ class SyncRepository(
                     ContactPhoneFormatter.phoneLookupKeys(phone).firstNotNullOfOrNull { contactByPhoneKey[it] }
                 } else null
 
+                val existingIsRealName = existing.displayName.isNotBlank() &&
+                    !existing.displayName.startsWith("WhatsApp User", ignoreCase = true) &&
+                    !ContactPhoneFormatter.isUnformattedNumericName(existing.displayName) &&
+                    !existing.displayName.startsWith("+")
+                val phoneDigits = ContactPhoneFormatter.extractDigits(phone)
+                val validPhone = phone.takeIf { phoneDigits.length in 7..13 && !it.endsWith("@lid") }.orEmpty()
                 val bestName = when {
                     !contactMatch.isNullOrBlank() -> contactMatch
+                    existingIsRealName -> existing.displayName
                     verifiedName.isNotBlank() -> verifiedName
-                    phone.isNotBlank() -> ContactPhoneFormatter.formatPhoneNumber(phone, isLid = false)
+                    validPhone.isNotBlank() -> ContactPhoneFormatter.formatPhoneNumber(validPhone, isLid = false)
                     else -> ""
                 }
-                val bestPhone = if (phone.isNotBlank()) {
-                    ContactPhoneFormatter.formatPhoneNumber(phone, isLid = false)
+                val bestPhone = if (validPhone.isNotBlank()) {
+                    ContactPhoneFormatter.formatPhoneNumber(validPhone, isLid = false)
                 } else {
                     existing.phoneNumber
                 }
 
-                if (bestName.isNotBlank() && (bestName != existing.displayName || bestPhone != existing.phoneNumber)) {
+                if ((bestName.isNotBlank() && bestName != existing.displayName) || (bestPhone.isNotBlank() && bestPhone != existing.phoneNumber)) {
                     db.chatDao().upsertChats(
                         listOf(
                             existing.copy(
-                                displayName = bestName,
+                                displayName = bestName.ifBlank { existing.displayName },
                                 phoneNumber = bestPhone
                             )
                         )
@@ -1712,6 +1734,19 @@ class SyncRepository(
         mergedOrFixed
     }
 
+    private val autoDownloadAttemptedIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val inFlightMediaDownloads = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Auto-downloads a visible media message at most ONCE per session so expired CDN media
+     * never triggers a flickering retry loop in LazyColumn. Manual user taps still call
+     * [downloadMedia] directly and trigger WhatsApp MediaReupload recovery.
+     */
+    suspend fun autoDownloadMediaOnce(msg: MessageEntity): Result<File>? {
+        if (!autoDownloadAttemptedIds.add(msg.clientMsgId)) return null
+        return downloadMedia(msg)
+    }
+
     suspend fun downloadMedia(msg: MessageEntity): Result<File> = withContext(Dispatchers.IO) {
         val rawProto = msg.rawProtoBase64
             ?: return@withContext Result.failure(IllegalStateException("Message has no downloadable media payload"))
@@ -1732,21 +1767,35 @@ class SyncRepository(
             db.messageDao().setMediaPath(msg.clientMsgId, dest.absolutePath)
             return@withContext Result.success(dest)
         }
-        db.messageDao().updateMediaProgress(msg.clientMsgId, 0.35f)
-        val res = bridge.sendCommand(
-            type = "DOWNLOAD_MEDIA",
-            params = mapOf(
+        if (!inFlightMediaDownloads.add(msg.clientMsgId)) {
+            return@withContext Result.failure(IllegalStateException("Download already in progress"))
+        }
+        try {
+            db.messageDao().updateMediaProgress(msg.clientMsgId, 0.35f)
+            val params = mutableMapOf<String, Any>(
                 "rawProtoBase64" to rawProto,
-                "destCachePath" to dest.absolutePath
+                "destCachePath" to dest.absolutePath,
+                "chatJid" to msg.chatJid,
+                "targetMsgId" to (msg.serverMsgId?.takeIf { it.isNotBlank() } ?: msg.clientMsgId),
+                "targetFromMe" to msg.fromMe
             )
-        )
-        if (res.isSuccess && dest.exists() && dest.length() > 0L) {
-            db.messageDao().setMediaPath(msg.clientMsgId, dest.absolutePath)
-            Result.success(dest)
-        } else {
-            if (dest.exists() && dest.length() == 0L) dest.delete()
-            db.messageDao().updateMediaProgress(msg.clientMsgId, null)
-            Result.failure(res.exceptionOrNull() ?: IllegalStateException("Media download failed"))
+            if (msg.senderJid.isNotBlank() && msg.senderJid != "me") {
+                params["senderJid"] = msg.senderJid
+            }
+            val res = bridge.sendCommand(
+                type = "DOWNLOAD_MEDIA",
+                params = params
+            )
+            if (res.isSuccess && dest.exists() && dest.length() > 0L) {
+                db.messageDao().setMediaPath(msg.clientMsgId, dest.absolutePath)
+                Result.success(dest)
+            } else {
+                if (dest.exists() && dest.length() == 0L) dest.delete()
+                db.messageDao().updateMediaProgress(msg.clientMsgId, null)
+                Result.failure(res.exceptionOrNull() ?: IllegalStateException("Media download failed"))
+            }
+        } finally {
+            inFlightMediaDownloads.remove(msg.clientMsgId)
         }
     }
 

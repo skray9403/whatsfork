@@ -8,7 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -46,7 +51,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
+import com.whatsfork.app.util.ContactPhoneFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
@@ -92,6 +103,8 @@ fun WhatsForkMessageBubble(
     isPlayingVoice: Boolean = false,
     quotedMessage: MessageEntity? = null,
     showSenderName: Boolean = false,
+    senderAvatarPath: String? = null,
+    onRequestSenderAvatar: (() -> Unit)? = null,
     isLatestOutgoing: Boolean = false,
     isStarred: Boolean = false,
     modifier: Modifier = Modifier
@@ -159,24 +172,39 @@ fun WhatsForkMessageBubble(
         else -> MaterialTheme.colorScheme.onSurface
     }
 
+    val isIncomingGroup = showSenderName && !message.fromMe
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val senderKey = message.senderJid.ifBlank { message.senderName }
+    val senderColor = remember(senderKey, isDarkSurface) {
+        groupSenderAccentColor(senderKey, isDarkSurface)
+    }
+    val formattedSenderName = remember(message.senderName, message.senderJid) {
+        ContactPhoneFormatter.formatChatTitle(message.senderName, message.senderJid)
+    }
+    if (isIncomingGroup && !isClusteredBottom && onRequestSenderAvatar != null) {
+        LaunchedEffect(senderKey) { onRequestSenderAvatar() }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(
-                start = if (message.fromMe) 56.dp else 14.dp,
+                start = if (message.fromMe) 56.dp else if (isIncomingGroup) 10.dp else 14.dp,
                 end = if (message.fromMe) 14.dp else 56.dp,
-                top = if (isClusteredTop) 1.5.dp else 6.dp,
+                top = if (isClusteredTop) 1.5.dp else if (isIncomingGroup) 8.dp else 6.dp,
                 bottom = if (message.reactionSummary.isNotBlank()) 6.dp else if (isClusteredBottom) 1.5.dp else 4.dp
             ),
         horizontalAlignment = if (message.fromMe) Alignment.End else Alignment.Start
     ) {
-        if (showSenderName && !message.fromMe && !isClusteredTop) {
+        if (isIncomingGroup && !isClusteredTop) {
             Text(
-                text = message.senderName,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 14.dp, bottom = 3.dp)
+                text = formattedSenderName,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = senderColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 48.dp, bottom = 3.dp)
             )
         }
 
@@ -209,18 +237,81 @@ fun WhatsForkMessageBubble(
             contentColor
         }
 
+        val mediaAspectRatio = remember(localFile?.absolutePath, isImage) {
+            if (localFile != null && isImage) {
+                decodeImageAspectRatio(localFile)
+            } else {
+                null
+            }
+        }
+        var videoThumbState by remember(localFile?.absolutePath, isVideo) {
+            mutableStateOf<Pair<Bitmap, Float>?>(null)
+        }
+        if (localFile != null && isVideo) {
+            LaunchedEffect(localFile.absolutePath) {
+                videoThumbState = withContext(Dispatchers.IO) {
+                    extractVideoThumbnailAndAspect(localFile)
+                }
+            }
+        }
+        val effectiveAspectRatio = (mediaAspectRatio ?: videoThumbState?.second)?.coerceIn(0.56f, 1.85f)
+        val visualTargetWidth = when {
+            effectiveAspectRatio == null -> 248.dp
+            effectiveAspectRatio < 0.85f -> 212.dp
+            effectiveAspectRatio > 1.25f -> 276.dp
+            else -> 244.dp
+        }
+
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = if (message.fromMe) Arrangement.End else Arrangement.Start
+        ) {
+            if (isIncomingGroup) {
+                if (!isClusteredBottom) {
+                    val avatarFile = remember(senderAvatarPath) {
+                        senderAvatarPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                    }
+                    Surface(
+                        modifier = Modifier.size(32.dp),
+                        shape = CircleShape,
+                        color = senderColor.copy(alpha = if (isDarkSurface) 0.24f else 0.16f)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (avatarFile != null) {
+                                AsyncImage(
+                                    model = avatarFile,
+                                    contentDescription = formattedSenderName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    text = formattedSenderName.firstOrNull { it.isLetterOrDigit() }
+                                        ?.uppercaseChar()?.toString() ?: "?",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = senderColor
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.size(32.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+            }
         Surface(
             modifier = Modifier
                 .widthIn(
                     min = when {
-                        isVisualMedia -> 196.dp
+                        isVisualMedia -> 176.dp
                         isDocOnly -> 160.dp
                         else -> 48.dp
                     },
                     max = when {
-                        isVisualMedia -> 276.dp
+                        isVisualMedia -> visualTargetWidth
                         isDocOnly -> 244.dp
-                        else -> 304.dp
+                        else -> if (isIncomingGroup) 272.dp else 304.dp
                     }
                 )
                 .heightIn(min = 40.dp)
@@ -288,11 +379,19 @@ fun WhatsForkMessageBubble(
                         (message.fromMe && message.outboxStatus == OutboxStatus.PENDING)
 
                     if (isVisualMedia) {
-                        // Frameless Google Photos-style edge-to-edge media canvas (22dp corners, zero outer grey frame)
+                        // Aspect-ratio-aware edge-to-edge media canvas (portrait stays tall, landscape stays wide)
+                        val visualBoxMod = if (effectiveAspectRatio != null) {
+                            Modifier
+                                .width(visualTargetWidth)
+                                .aspectRatio(effectiveAspectRatio)
+                                .heightIn(min = 128.dp, max = 340.dp)
+                        } else {
+                            Modifier
+                                .width(236.dp)
+                                .height(176.dp)
+                        }
                         Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 164.dp, max = 320.dp)
+                            modifier = visualBoxMod
                                 .background(
                                     if (localFile != null) Color.Black.copy(alpha = 0.08f)
                                     else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -304,18 +403,24 @@ fun WhatsForkMessageBubble(
                                     model = localFile,
                                     contentDescription = effectiveLabel,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 164.dp, max = 320.dp)
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             } else if (localFile != null && isVideo) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(204.dp)
+                                        .fillMaxSize()
                                         .background(Color(0xFF1A1C20)),
                                     contentAlignment = Alignment.Center
                                 ) {
+                                    val vThumb = videoThumbState?.first
+                                    if (vThumb != null) {
+                                        Image(
+                                            bitmap = vThumb.asImageBitmap(),
+                                            contentDescription = effectiveLabel,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                     Surface(
                                         modifier = Modifier.size(56.dp),
                                         shape = CircleShape,
@@ -624,6 +729,7 @@ fun WhatsForkMessageBubble(
                 }
             }
         }
+        }
 
         // Overlapping floating reaction chip
         if (message.reactionSummary.isNotBlank()) {
@@ -772,4 +878,53 @@ fun extractFirstUrl(raw: String): String? {
     return if (display.startsWith("http://", ignoreCase = true) ||
         display.startsWith("https://", ignoreCase = true)
     ) display else "https://$display"
+}
+
+
+private fun decodeImageAspectRatio(file: File): Float? = runCatching {
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, opts)
+    if (opts.outWidth > 0 && opts.outHeight > 0) {
+        opts.outWidth.toFloat() / opts.outHeight.toFloat()
+    } else null
+}.getOrNull()
+
+private fun extractVideoThumbnailAndAspect(file: File): Pair<Bitmap, Float>? = runCatching {
+    val mmr = MediaMetadataRetriever()
+    try {
+        mmr.setDataSource(file.absolutePath)
+        val bmp = mmr.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return@runCatching null
+        val ratio = if (bmp.width > 0 && bmp.height > 0) {
+            bmp.width.toFloat() / bmp.height.toFloat()
+        } else 16f / 9f
+        bmp to ratio
+    } finally {
+        runCatching { mmr.release() }
+    }
+}.getOrNull()
+
+private fun groupSenderAccentColor(key: String, isDark: Boolean): Color {
+    val lightPalette = listOf(
+        Color(0xFF007B83), // Teal (Google Messages "John")
+        Color(0xFF9334E6), // Purple (Google Messages "Danielle Holmes")
+        Color(0xFF188038), // Green (Google Messages "Mike Fischer")
+        Color(0xFFD93025), // Coral Red
+        Color(0xFF1A73E8), // Google Blue
+        Color(0xFFE37400), // Deep Amber
+        Color(0xFFD01884), // Magenta
+        Color(0xFF3F51B5), // Indigo
+    )
+    val darkPalette = listOf(
+        Color(0xFF4DD0E1), // Light Teal
+        Color(0xFFD0A9F5), // Soft Purple
+        Color(0xFF81C995), // Soft Green
+        Color(0xFFF28B82), // Soft Coral
+        Color(0xFF8AB4F8), // Soft Blue
+        Color(0xFFFDD663), // Warm Amber
+        Color(0xFFFF8BCB), // Soft Pink
+        Color(0xFFA8C7FA), // Periwinkle
+    )
+    val palette = if (isDark) darkPalette else lightPalette
+    val idx = (key.hashCode() and 0x7fffffff) % palette.size
+    return palette[idx]
 }
