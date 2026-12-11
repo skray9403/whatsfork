@@ -25,7 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.automirrored.rounded.Forward
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -308,7 +308,7 @@ fun CascadingMessageContextMenu(
                         )
                         if (onForward != null) {
                             ContextMenuRow(
-                                icon = Icons.AutoMirrored.Rounded.Forward,
+                                icon = Icons.AutoMirrored.Rounded.Send,
                                 label = "Forward",
                                 onClick = {
                                     onForward()
