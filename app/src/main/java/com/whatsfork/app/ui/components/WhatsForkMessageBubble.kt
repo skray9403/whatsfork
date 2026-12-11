@@ -104,6 +104,7 @@ fun WhatsForkMessageBubble(
     voiceProgress: Float = 0f,
     voicePlaybackSpeed: Float = 1f,
     onCycleVoiceSpeed: (() -> Unit)? = null,
+    onSeekVoice: ((Float) -> Unit)? = null,
     quotedMessage: MessageEntity? = null,
     showSenderName: Boolean = false,
     senderAvatarPath: String? = null,
@@ -211,7 +212,8 @@ fun WhatsForkMessageBubble(
             )
         }
 
-        val isImage = message.mediaType == "image" || message.mediaType == "sticker"
+        val isSticker = message.mediaType == "sticker"
+        val isImage = message.mediaType == "image" || isSticker
         val isVoice = message.mediaType == "voice" || message.mediaType == "audio"
         val isVideo = message.mediaType == "video"
         val isVisualMedia = hasMedia && (isImage || isVideo)
@@ -229,10 +231,11 @@ fun WhatsForkMessageBubble(
         val showCaptionOrText = !message.isUndecryptable && !isRedundantMediaBody && bodyTrimmed.isNotBlank()
         val isDocOnly = hasMedia && !isVisualMedia && !isVoice && !showCaptionOrText && message.replyToMsgId == null
 
-        val effectiveContainerColor = if (isDocOnly) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        } else {
-            containerColor
+        val isFramelessSticker = isSticker && localFile != null && !showCaptionOrText && message.replyToMsgId == null
+        val effectiveContainerColor = when {
+            isFramelessSticker -> Color.Transparent
+            isDocOnly -> MaterialTheme.colorScheme.surfaceContainerHigh
+            else -> containerColor
         }
         val effectiveContentColor = if (isDocOnly) {
             MaterialTheme.colorScheme.onSurface
@@ -383,21 +386,24 @@ fun WhatsForkMessageBubble(
 
                     if (isVisualMedia) {
                         // Aspect-ratio-aware edge-to-edge media canvas (portrait stays tall, landscape stays wide)
-                        val visualBoxMod = if (effectiveAspectRatio != null) {
-                            Modifier
+                        val visualBoxMod = when {
+                            isSticker -> Modifier.size(160.dp)
+                            effectiveAspectRatio != null -> Modifier
                                 .width(visualTargetWidth)
                                 .aspectRatio(effectiveAspectRatio)
                                 .heightIn(min = 128.dp, max = 340.dp)
-                        } else {
-                            Modifier
+                            else -> Modifier
                                 .width(236.dp)
                                 .height(176.dp)
                         }
                         Box(
                             modifier = visualBoxMod
                                 .background(
-                                    if (localFile != null) Color.Black.copy(alpha = 0.08f)
-                                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                                    when {
+                                        isSticker && localFile != null -> Color.Transparent
+                                        localFile != null -> Color.Black.copy(alpha = 0.08f)
+                                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                    }
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -405,7 +411,7 @@ fun WhatsForkMessageBubble(
                                 AsyncImage(
                                     model = localFile,
                                     contentDescription = effectiveLabel,
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = if (isSticker) ContentScale.Fit else ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else if (localFile != null && isVideo) {
@@ -614,25 +620,37 @@ fun WhatsForkMessageBubble(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (isVoice) {
-                                    Spacer(Modifier.height(5.dp))
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(4.dp)
-                                            .clip(CircleShape)
-                                            .background(effectiveContentColor.copy(alpha = 0.22f))
+                                            .height(20.dp)
+                                            .pointerInput(isPlayingVoice, onSeekVoice) {
+                                                detectTapGestures { offset ->
+                                                    if (isPlayingVoice && onSeekVoice != null && size.width > 0) {
+                                                        onSeekVoice((offset.x / size.width.toFloat()).coerceIn(0f, 1f))
+                                                    }
+                                                }
+                                            },
+                                        contentAlignment = Alignment.CenterStart
                                     ) {
-                                        if (isPlayingVoice && voiceProgress > 0f) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth(voiceProgress.coerceIn(0f, 1f))
-                                                    .height(4.dp)
-                                                    .clip(CircleShape)
-                                                    .background(effectiveContentColor)
-                                            )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(CircleShape)
+                                                .background(effectiveContentColor.copy(alpha = 0.22f))
+                                        ) {
+                                            if (isPlayingVoice && voiceProgress > 0f) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(voiceProgress.coerceIn(0f, 1f))
+                                                        .height(4.dp)
+                                                        .clip(CircleShape)
+                                                        .background(effectiveContentColor)
+                                                )
+                                            }
                                         }
                                     }
-                                    Spacer(Modifier.height(3.dp))
                                 } else {
                                     Spacer(Modifier.height(1.dp))
                                 }

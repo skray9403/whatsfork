@@ -768,6 +768,12 @@ fun ChatDetailScreen(
                                                     voicePlaybackSpeed = next
                                                     voicePlayer.setSpeed(next)
                                                 },
+                                                onSeekVoice = { fraction ->
+                                                    if (playingMsgId == msg.clientMsgId) {
+                                                        voicePlayer.seekToFraction(fraction)
+                                                        voiceProgress = fraction
+                                                    }
+                                                },
                                                 quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
                                                 showSenderName = isGroupChat,
                                                 senderAvatarPath = if (isGroupChat && !msg.fromMe) avatarPaths[msg.senderJid] else null,

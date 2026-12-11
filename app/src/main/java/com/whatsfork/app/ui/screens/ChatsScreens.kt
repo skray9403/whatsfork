@@ -122,6 +122,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -1099,7 +1100,7 @@ fun ChatRow(
                 }
             )
             .bouncyPress(0.985f)
-            .semantics { contentDescription = "Chat with $formattedTitle" }
+            .semantics(mergeDescendants = true) {}
             .combinedClickable(
                 interactionSource = rowInteraction,
                 indication = null,
@@ -1114,6 +1115,7 @@ fun ChatRow(
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
+                .clearAndSetSemantics {}
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onAvatarLongClick ?: onLongClick
@@ -1235,7 +1237,11 @@ fun ChatRow(
                     }
                     if (isUnread) {
                         Surface(
-                            modifier = Modifier.heightIn(min = 20.dp),
+                            modifier = Modifier
+                                .heightIn(min = 20.dp)
+                                .semantics {
+                                    contentDescription = if (chat.unreadCount == 1) "1 unread message" else "${chat.unreadCount} unread messages"
+                                },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.primary
                         ) {
@@ -1261,8 +1267,9 @@ fun ChatRow(
 private val DocPreviewExtRegex = Regex("""\.(pdf|docx?|xlsx?|pptx?|zip|apk|txt|csv)$""", RegexOption.IGNORE_CASE)
 
 private fun parsePreviewIconAndText(raw: String): Pair<ImageVector?, String> {
-    val cleaned = stripWhatsAppMarkdown(raw)
+    val cleaned = stripWhatsAppMarkdown(raw).trim()
     val lower = cleaned.lowercase(Locale.US)
+    if (lower == "synced chat") return null to ""
     return when {
         lower == "[photo]" || lower.startsWith("[photo]") -> Icons.Outlined.Image to "Photo"
         lower == "[video]" || lower.startsWith("[video]") -> Icons.Outlined.Videocam to "Video"
