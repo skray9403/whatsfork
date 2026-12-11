@@ -262,6 +262,8 @@ fun ChatDetailScreen(
     var isRecording by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
     var playingMsgId by remember { mutableStateOf<String?>(null) }
+    var voiceProgress by remember { mutableFloatStateOf(0f) }
+    var voicePlaybackSpeed by remember { mutableFloatStateOf(1f) }
 
     val context = LocalContext.current
     val recorder = remember(context) { VoiceNoteRecorder(context) }
@@ -290,6 +292,17 @@ fun ChatDetailScreen(
                 put(m.clientMsgId, m)
                 m.serverMsgId?.let { put(it, m) }
             }
+        }
+    }
+
+    LaunchedEffect(playingMsgId) {
+        if (playingMsgId == null) {
+            voiceProgress = 0f
+            return@LaunchedEffect
+        }
+        while (playingMsgId != null) {
+            voiceProgress = voicePlayer.progressFraction()
+            delay(100L)
         }
     }
 
@@ -744,6 +757,17 @@ fun ChatDetailScreen(
                                                 isClusteredTop = clusteredTop && !showDateHeader,
                                                 isClusteredBottom = clusteredBottom,
                                                 isPlayingVoice = playingMsgId == msg.clientMsgId,
+                                                voiceProgress = if (playingMsgId == msg.clientMsgId) voiceProgress else 0f,
+                                                voicePlaybackSpeed = voicePlaybackSpeed,
+                                                onCycleVoiceSpeed = {
+                                                    val next = when {
+                                                        voicePlaybackSpeed < 1.25f -> 1.5f
+                                                        voicePlaybackSpeed < 1.75f -> 2f
+                                                        else -> 1f
+                                                    }
+                                                    voicePlaybackSpeed = next
+                                                    voicePlayer.setSpeed(next)
+                                                },
                                                 quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
                                                 showSenderName = isGroupChat,
                                                 senderAvatarPath = if (isGroupChat && !msg.fromMe) avatarPaths[msg.senderJid] else null,
@@ -763,8 +787,9 @@ fun ChatDetailScreen(
                                                             playingMsgId = null
                                                         } else {
                                                             playingMsgId = msg.clientMsgId
-                                                            voicePlayer.toggle(msg.mediaPath) {
+                                                            voicePlayer.toggle(msg.mediaPath, voicePlaybackSpeed) {
                                                                 playingMsgId = null
+                                                                voiceProgress = 0f
                                                             }
                                                         }
                                                     } else {

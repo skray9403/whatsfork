@@ -287,6 +287,7 @@ fun WhatsForkApp(
 
     WhatsForkTheme(
         themeMode = prefs.themeMode,
+        dynamicColor = prefs.dynamicColor,
         reducedMotionOverride = prefs.reducedMotion
     ) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -1400,6 +1401,7 @@ fun WhatsForkApp(
                                 SettingsSubRoute.APPEARANCE -> AppearanceSettingsScreen(
                                     prefs = prefs,
                                     onSelectTheme = { scope.launch { app.prefsRepository.setThemeMode(it) } },
+                                    onToggleDynamicColor = { scope.launch { app.prefsRepository.setDynamicColor(it) } },
                                     onToggleReducedMotion = { scope.launch { app.prefsRepository.setReducedMotion(it) } },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )

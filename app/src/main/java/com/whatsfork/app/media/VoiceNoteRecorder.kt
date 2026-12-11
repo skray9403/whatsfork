@@ -110,13 +110,15 @@ class VoiceNoteRecorder(private val context: Context) {
 class VoiceNotePlayer {
     private var player: MediaPlayer? = null
     private var currentPath: String? = null
+    private var playbackSpeed: Float = 1f
 
-    fun toggle(path: String, onCompletion: () -> Unit): Boolean {
+    fun toggle(path: String, speed: Float = playbackSpeed, onCompletion: () -> Unit): Boolean {
         if (currentPath == path && player?.isPlaying == true) {
             stop()
             return false
         }
         stop()
+        playbackSpeed = speed
         return runCatching {
             val mp = MediaPlayer().apply {
                 setDataSource(path)
@@ -125,6 +127,9 @@ class VoiceNotePlayer {
                     onCompletion()
                 }
                 prepare()
+                if (playbackSpeed != 1f) {
+                    runCatching { playbackParams = playbackParams.setSpeed(playbackSpeed) }
+                }
                 start()
             }
             player = mp
@@ -133,6 +138,33 @@ class VoiceNotePlayer {
         }.getOrElse {
             stop()
             false
+        }
+    }
+
+    fun setSpeed(speed: Float) {
+        playbackSpeed = speed
+        player?.let { mp ->
+            runCatching {
+                if (mp.isPlaying) {
+                    mp.playbackParams = mp.playbackParams.setSpeed(speed)
+                }
+            }
+        }
+    }
+
+    fun progressFraction(): Float {
+        val mp = player ?: return 0f
+        return runCatching {
+            val dur = mp.duration
+            if (dur > 0) (mp.currentPosition.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+        }.getOrDefault(0f)
+    }
+
+    fun seekToFraction(fraction: Float) {
+        val mp = player ?: return
+        runCatching {
+            val dur = mp.duration
+            if (dur > 0) mp.seekTo((fraction.coerceIn(0f, 1f) * dur).toInt())
         }
     }
 

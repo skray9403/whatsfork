@@ -101,6 +101,9 @@ fun WhatsForkMessageBubble(
     onUndecryptableTap: () -> Unit,
     onMediaTap: () -> Unit,
     isPlayingVoice: Boolean = false,
+    voiceProgress: Float = 0f,
+    voicePlaybackSpeed: Float = 1f,
+    onCycleVoiceSpeed: (() -> Unit)? = null,
     quotedMessage: MessageEntity? = null,
     showSenderName: Boolean = false,
     senderAvatarPath: String? = null,
@@ -601,7 +604,7 @@ fun WhatsForkMessageBubble(
                                 }
                             }
                             Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.widthIn(max = 164.dp)) {
+                            Column(modifier = Modifier.widthIn(min = if (isVoice) 116.dp else 0.dp, max = 164.dp)) {
                                 Text(
                                     text = message.fileName?.takeIf { it.isNotBlank() } ?: effectiveLabel,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -610,7 +613,29 @@ fun WhatsForkMessageBubble(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(Modifier.height(1.dp))
+                                if (isVoice) {
+                                    Spacer(Modifier.height(5.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                            .background(effectiveContentColor.copy(alpha = 0.22f))
+                                    ) {
+                                        if (isPlayingVoice && voiceProgress > 0f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(voiceProgress.coerceIn(0f, 1f))
+                                                    .height(4.dp)
+                                                    .clip(CircleShape)
+                                                    .background(effectiveContentColor)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(3.dp))
+                                } else {
+                                    Spacer(Modifier.height(1.dp))
+                                }
                                 Text(
                                     text = metaLine,
                                     style = MaterialTheme.typography.labelSmall,
@@ -621,12 +646,33 @@ fun WhatsForkMessageBubble(
                             }
                             if (isVoice) {
                                 Spacer(Modifier.width(10.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.GraphicEq,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = effectiveContentColor
-                                )
+                                if (isPlayingVoice && onCycleVoiceSpeed != null) {
+                                    val speedLabel = when {
+                                        voicePlaybackSpeed >= 1.9f -> "2x"
+                                        voicePlaybackSpeed >= 1.4f -> "1.5x"
+                                        else -> "1x"
+                                    }
+                                    Surface(
+                                        onClick = onCycleVoiceSpeed,
+                                        shape = CircleShape,
+                                        color = effectiveContentColor.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = speedLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = effectiveContentColor,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                        tint = effectiveContentColor
+                                    )
+                                }
                             }
                         }
                     }

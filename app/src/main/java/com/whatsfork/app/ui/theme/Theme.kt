@@ -71,6 +71,7 @@ private fun ColorScheme.animated(reducedMotion: Boolean): ColorScheme = copy(
 @Composable
 fun WhatsForkTheme(
     themeMode: ThemeMode = ThemeMode.DYNAMIC,
+    dynamicColor: Boolean = true,
     reducedMotionOverride: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -84,9 +85,9 @@ fun WhatsForkTheme(
         ThemeMode.DYNAMIC -> systemDark
     }
 
-    val targetColorScheme = remember(themeMode, useDark, uiMode, context) {
+    val targetColorScheme = remember(themeMode, dynamicColor, useDark, uiMode, context) {
         when {
-            themeMode == ThemeMode.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
                 if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             }
             useDark -> WhatsForkDarkColorScheme

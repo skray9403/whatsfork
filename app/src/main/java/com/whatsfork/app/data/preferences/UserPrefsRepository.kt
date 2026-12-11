@@ -77,6 +77,7 @@ data class UserPreferences(
     val appLockEnabled: Boolean = false,
     val lockScreenContentMode: LockScreenContentMode = LockScreenContentMode.FULL,
     val themeMode: ThemeMode = ThemeMode.DYNAMIC,
+    val dynamicColor: Boolean = true,
     val reducedMotion: Boolean = false,
     // Chats settings
     val enterIsSend: Boolean = false,
@@ -137,6 +138,7 @@ class UserPrefsRepository(private val context: Context) {
         val APP_LOCK = booleanPreferencesKey("app_lock_enabled")
         val LOCK_SCREEN_MODE = stringPreferencesKey("lock_screen_mode")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val ENTER_IS_SEND = booleanPreferencesKey("enter_is_send")
         val MEDIA_VISIBILITY_DEFAULT = booleanPreferencesKey("media_visibility_default")
@@ -178,6 +180,7 @@ class UserPrefsRepository(private val context: Context) {
                 "DARK", "AMOLED" -> ThemeMode.DARK
                 else -> ThemeMode.DYNAMIC
             },
+            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             enterIsSend = prefs[Keys.ENTER_IS_SEND] ?: false,
             mediaVisibilityDefault = prefs[Keys.MEDIA_VISIBILITY_DEFAULT] ?: false,
@@ -229,6 +232,10 @@ class UserPrefsRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setDynamicColor(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
     }
 
     suspend fun setReducedMotion(enabled: Boolean) {

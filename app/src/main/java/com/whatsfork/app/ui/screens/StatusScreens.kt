@@ -302,7 +302,7 @@ fun StatusRoot(
                                                 if (!avatarPath.isNullOrBlank()) {
                                                     AsyncImage(
                                                         model = File(avatarPath),
-                                                        contentDescription = latest.authorName,
+                                                        contentDescription = null,
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier.fillMaxSize()
                                                     )
@@ -347,8 +347,15 @@ fun StatusRoot(
                                         val subtitle = if (group.size > 1) {
                                             "${group.size} updates · ${formatShortTimestamp(latest.timestampMs)}"
                                         } else {
-                                            val preview = stripWhatsAppMarkdown(latest.previewText)
-                                            if (preview.isNotBlank()) preview else formatShortTimestamp(latest.timestampMs)
+                                            val rawPreview = stripWhatsAppMarkdown(latest.previewText).trim()
+                                            val cleanPreview = when (rawPreview) {
+                                                "[Photo]" -> "Photo"
+                                                "[Video]" -> "Video"
+                                                "[Audio]", "[Voice]" -> "Audio"
+                                                else -> rawPreview
+                                            }
+                                            val ts = formatShortTimestamp(latest.timestampMs)
+                                            if (cleanPreview.isNotBlank()) "$cleanPreview · $ts" else ts
                                         }
                                         Text(
                                             text = subtitle,

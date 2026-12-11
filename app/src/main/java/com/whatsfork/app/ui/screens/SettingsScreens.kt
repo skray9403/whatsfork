@@ -1101,6 +1101,7 @@ fun PrivacySettingsScreen(
 fun AppearanceSettingsScreen(
     prefs: UserPreferences,
     onSelectTheme: (ThemeMode) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit = {},
     onToggleReducedMotion: (Boolean) -> Unit,
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -1132,14 +1133,34 @@ fun AppearanceSettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     themeModes.forEachIndexed { index, mode ->
+                        val label = when (mode) {
+                            ThemeMode.DYNAMIC -> "System"
+                            ThemeMode.LIGHT -> "Light"
+                            ThemeMode.DARK -> "Dark"
+                        }
                         SegmentedButton(
                             selected = prefs.themeMode == mode,
                             onClick = { onSelectTheme(mode) },
                             shape = SegmentedButtonDefaults.itemShape(index = index, count = themeModes.size)
                         ) {
-                            Text(mode.name.lowercase().replaceFirstChar { it.uppercase() })
+                            Text(label)
                         }
                     }
+                }
+            }
+            item(key = "dynamic_color_card") {
+                SettingsSectionHeader("Color")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    SettingsSwitchRow(
+                        title = "Dynamic Color",
+                        subtitle = "Adapt palette to your wallpaper (Material You)",
+                        checked = prefs.dynamicColor,
+                        onCheckedChange = onToggleDynamicColor
+                    )
                 }
             }
             item(key = "motion_card") {
