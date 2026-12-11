@@ -1700,8 +1700,7 @@ fun ChatDetailScreen(
         }
     }
 
-    failedSheetMsg?.let { failed ->
-        forwardingMsg?.let { msgToForward ->
+    forwardingMsg?.let { msgToForward ->
             var forwardQuery by remember(msgToForward.clientMsgId) { mutableStateOf("") }
             var selectedTargets by remember(msgToForward.clientMsgId) { mutableStateOf(setOf<String>()) }
             val filteredChats = remember(availableForwardChats, forwardQuery) {
@@ -1814,8 +1813,9 @@ fun ChatDetailScreen(
                     Spacer(Modifier.height(4.dp))
                 }
             }
-        }
+    }
 
+    failedSheetMsg?.let { failed ->
         ModalBottomSheet(onDismissRequest = { failedSheetMsg = null }) {
             Column(
                 modifier = Modifier
