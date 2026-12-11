@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -84,6 +85,7 @@ fun CascadingMessageContextMenu(
     onOpenLink: ((String) -> Unit)? = null,
     onCopyLink: ((String) -> Unit)? = null,
     onReply: () -> Unit = {},
+    onForward: (() -> Unit)? = null,
     onEdit: () -> Unit = {},
     onToggleStar: (() -> Unit)? = null,
     onVotePoll: (() -> Unit)? = null,
@@ -304,6 +306,16 @@ fun CascadingMessageContextMenu(
                                 onDismiss()
                             }
                         )
+                        if (onForward != null) {
+                            ContextMenuRow(
+                                icon = Icons.AutoMirrored.Rounded.Forward,
+                                label = "Forward",
+                                onClick = {
+                                    onForward()
+                                    onDismiss()
+                                }
+                            )
+                        }
                         if (canVotePoll && onVotePoll != null) {
                             ContextMenuRow(
                                 icon = Icons.Rounded.Poll,

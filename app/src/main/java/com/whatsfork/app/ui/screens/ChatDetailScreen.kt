@@ -213,6 +213,8 @@ fun ChatDetailScreen(
     starredMessageIds: Set<String> = emptySet(),
     onStarMessage: (MessageEntity, Boolean) -> Unit = { _, _ -> },
     onVotePoll: (MessageEntity, List<String>) -> Unit = { _, _ -> },
+    availableForwardChats: List<ChatEntity> = emptyList(),
+    onForwardMessage: (MessageEntity, List<String>) -> Unit = { _, _ -> },
     onLoadOlderMessages: (() -> Unit)? = null,
     receiptTimestampsProvider: (MessageEntity) -> ReceiptTimestamps? = { null },
     onTypingChange: (Boolean) -> Unit,
@@ -238,6 +240,7 @@ fun ChatDetailScreen(
     var replyingToMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var editingMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var selectedContextMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var forwardingMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var failedSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var activeInlineTray by remember { mutableIntStateOf(0) } // 0=none, 1=attach, 2=emoji
@@ -1367,6 +1370,9 @@ fun ChatDetailScreen(
                     editingMsg = null
                     replyingToMsg = msg
                 },
+                onForward = if (availableForwardChats.isNotEmpty() && !msg.isDeleted && !msg.isUndecryptable) {
+                    { forwardingMsg = msg }
+                } else null,
                 onEdit = {
                     replyingToMsg = null
                     editingMsg = msg
@@ -1694,6 +1700,121 @@ fun ChatDetailScreen(
     }
 
     failedSheetMsg?.let { failed ->
+        forwardingMsg?.let { msgToForward ->
+            var forwardQuery by remember(msgToForward.clientMsgId) { mutableStateOf("") }
+            var selectedTargets by remember(msgToForward.clientMsgId) { mutableStateOf(setOf<String>()) }
+            val filteredChats = remember(availableForwardChats, forwardQuery) {
+                val q = forwardQuery.trim()
+                if (q.isEmpty()) availableForwardChats
+                else availableForwardChats.filter { c ->
+                    c.displayName.contains(q, ignoreCase = true) ||
+                        c.phoneNumber.contains(q, ignoreCase = true) ||
+                        c.jid.contains(q, ignoreCase = true)
+                }
+            }
+            ModalBottomSheet(
+                onDismissRequest = { forwardingMsg = null },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Forward to…",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    OutlinedTextField(
+                        value = forwardQuery,
+                        onValueChange = { forwardQuery = it },
+                        placeholder = { Text("Search chats") },
+                        singleLine = true,
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(filteredChats, key = { it.jid }) { targetChat ->
+                            val isChecked = targetChat.jid in selectedTargets
+                            val targetTitle = remember(targetChat.displayName, targetChat.jid, targetChat.phoneNumber) {
+                                ContactPhoneFormatter.formatChatTitle(
+                                    targetChat.displayName,
+                                    targetChat.jid,
+                                    targetChat.phoneNumber
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        selectedTargets = if (isChecked) {
+                                            selectedTargets - targetChat.jid
+                                        } else {
+                                            selectedTargets + targetChat.jid
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = { checked ->
+                                        selectedTargets = if (checked) {
+                                            selectedTargets + targetChat.jid
+                                        } else {
+                                            selectedTargets - targetChat.jid
+                                        }
+                                    }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = targetTitle,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            val targets = selectedTargets.toList()
+                            forwardingMsg = null
+                            if (targets.isNotEmpty()) {
+                                onForwardMessage(msgToForward, targets)
+                            }
+                        },
+                        enabled = selectedTargets.isNotEmpty(),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        val n = selectedTargets.size
+                        Text(
+                            when (n) {
+                                0 -> "Select a chat"
+                                1 -> "Forward to 1 chat"
+                                else -> "Forward to $n chats"
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+        }
+
         ModalBottomSheet(onDismissRequest = { failedSheetMsg = null }) {
             Column(
                 modifier = Modifier

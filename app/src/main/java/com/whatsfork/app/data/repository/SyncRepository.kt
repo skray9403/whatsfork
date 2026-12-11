@@ -193,6 +193,46 @@ class SyncRepository(
         return db.messageDao().searchMessagesFts(ftsQuery)
     }
 
+    suspend fun forwardMessage(
+        msg: MessageEntity,
+        targetChatJids: Collection<String>
+    ): Int {
+        var sentCount = 0
+        val localFile = msg.mediaPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        val cleanCaption = msg.body.trim().takeUnless {
+            it.isBlank() || (it.startsWith("[") && it.endsWith("]") && it.length <= 28)
+        }.orEmpty()
+
+        for (targetJid in targetChatJids) {
+            if (targetJid.isBlank()) continue
+            when {
+                localFile != null && (msg.mediaType == "voice" || msg.mediaType == "audio") -> {
+                    enqueueOutgoingVoiceNote(
+                        chatJid = targetJid,
+                        audioFile = localFile,
+                        durationSec = 1,
+                        mimeType = msg.mimeType ?: "audio/ogg; codecs=opus"
+                    )
+                    sentCount++
+                }
+                localFile != null -> {
+                    enqueueOutgoingMedia(
+                        chatJid = targetJid,
+                        uri = Uri.fromFile(localFile),
+                        mediaKind = msg.mediaType ?: "document",
+                        caption = cleanCaption
+                    )
+                    sentCount++
+                }
+                msg.body.isNotBlank() -> {
+                    enqueueOutgoingMessage(chatJid = targetJid, text = msg.body)
+                    sentCount++
+                }
+            }
+        }
+        return sentCount
+    }
+
     suspend fun enqueueOutgoingMessage(
         chatJid: String,
         text: String,

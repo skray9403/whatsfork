@@ -583,6 +583,19 @@ fun WhatsForkApp(
                                                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                                         }
                                                     },
+                                                    availableForwardChats = chats,
+                                                    onForwardMessage = { m, targets ->
+                                                        scope.launch {
+                                                            val count = app.syncRepository.forwardMessage(m, targets)
+                                                            if (count > 0) {
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    if (count == 1) "Forwarded to 1 chat" else "Forwarded to $count chats",
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
+                                                            }
+                                                        }
+                                                    },
                                                     onTypingChange = { composing ->
                                                         scope.launch { app.syncRepository.sendTyping(selectedJid, composing) }
                                                     },
@@ -769,6 +782,19 @@ fun WhatsForkApp(
                                             val res = app.syncRepository.votePoll(m, selected)
                                             val msg = if (res.isSuccess) "Vote submitted" else "Vote failed: ${res.exceptionOrNull()?.message ?: "error"}"
                                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    availableForwardChats = chats,
+                                    onForwardMessage = { m, targets ->
+                                        scope.launch {
+                                            val count = app.syncRepository.forwardMessage(m, targets)
+                                            if (count > 0) {
+                                                Toast.makeText(
+                                                    context,
+                                                    if (count == 1) "Forwarded to 1 chat" else "Forwarded to $count chats",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
                                         }
                                     },
                                     onLoadOlderMessages = {
