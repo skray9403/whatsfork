@@ -1170,7 +1170,7 @@ fun ChatsSettingsScreen(
                                     text = if (prefs.customLists.isEmpty()) {
                                         "Manage favourites & custom chat filters"
                                     } else {
-                                        "${prefs.customLists.size} custom list(s) · Filter pills & favourites"
+                                        val n = prefs.customLists.size; if (n == 1) "1 custom list · Filter pills & favourites" else "$n custom lists · Filter pills & favourites"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant

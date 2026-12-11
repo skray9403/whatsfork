@@ -30,6 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DonutLarge
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -103,7 +105,7 @@ fun WhatsForkFloatingDock(
             ) {
                 DetachedDockTabPill(
                     label = "Chats",
-                    icon = Icons.Outlined.ChatBubbleOutline,
+                    icon = if (activeTab == RootTab.CHATS) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline,
                     selected = activeTab == RootTab.CHATS,
                     badgeCount = unreadChatsCount,
                     isDark = isDark,
@@ -111,7 +113,7 @@ fun WhatsForkFloatingDock(
                 )
                 DetachedDockTabPill(
                     label = "Updates",
-                    icon = Icons.Outlined.DonutLarge,
+                    icon = if (activeTab == RootTab.STATUS) Icons.Rounded.DonutLarge else Icons.Outlined.DonutLarge,
                     selected = activeTab == RootTab.STATUS,
                     badgeCount = 0,
                     isDark = isDark,
@@ -164,79 +166,105 @@ private fun DetachedDockTabPill(
         label = "dock_pill_hpad_$label"
     )
 
-    Surface(
-        modifier = Modifier
-            .height(56.dp)
-            .widthIn(min = 56.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .semantics {
-                contentDescription = "$label tab"
-                this.selected = selected
-            },
-        shape = CircleShape,
-        color = containerColor,
-        shadowElevation = if (isDark) 2.dp else 1.dp
+    Box(
+        modifier = Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
     ) {
-        Box(
+        Surface(
             modifier = Modifier
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = interaction,
-                    indication = null,
-                    onClick = onClick
-                )
-                .padding(horizontal = hPad.coerceAtLeast(0.dp)),
-            contentAlignment = Alignment.Center
+                .height(56.dp)
+                .widthIn(min = 56.dp)
+                .semantics {
+                    contentDescription = if (badgeCount > 0) "$label tab, $badgeCount unread" else "$label tab"
+                    this.selected = selected
+                },
+            shape = CircleShape,
+            color = containerColor,
+            shadowElevation = if (isDark) 2.dp else 1.dp
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(22.dp)
-                )
-                AnimatedVisibility(
-                    visible = selected,
-                    enter = expandHorizontally(animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()) +
-                        fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
-                    exit = shrinkHorizontally(animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()) +
-                        fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec())
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = label,
-                            color = contentColor,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 0.1.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
-                if (badgeCount > 0 && selected) {
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        modifier = Modifier.heightIn(min = 18.dp),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = onClick
+                    )
+                    .padding(horizontal = hPad.coerceAtLeast(0.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    AnimatedVisibility(
+                        visible = selected,
+                        enter = expandHorizontally(animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()) +
+                            fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                        exit = shrinkHorizontally(animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()) +
+                            fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec())
                     ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(10.dp))
                             Text(
-                                text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimary,
+                                text = label,
+                                color = contentColor,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.1.sp,
                                 maxLines = 1
                             )
                         }
                     }
+                    if (badgeCount > 0 && selected) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            modifier = Modifier.heightIn(min = 18.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (badgeCount > 0 && !selected) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .heightIn(min = 18.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                shadowElevation = 1.dp
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1
+                    )
                 }
             }
         }

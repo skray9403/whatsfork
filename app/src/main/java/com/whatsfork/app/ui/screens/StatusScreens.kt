@@ -411,7 +411,7 @@ fun StatusRoot(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Channels you follow on WhatsApp will appear here. Use refresh in the top bar to sync.",
+                                    text = "Channels you follow on WhatsApp appear here.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

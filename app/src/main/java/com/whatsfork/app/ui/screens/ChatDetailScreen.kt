@@ -74,7 +74,6 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Poll
-import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -374,21 +373,6 @@ fun ChatDetailScreen(
                 leadingIcon = if (showBackPill) Icons.AutoMirrored.Rounded.ArrowBack else null,
                 onLeadingClick = if (showBackPill) onBack else null,
                 trailingContent = {
-                    IconButton(
-                        onClick = {
-                            Toast.makeText(
-                                context,
-                                "Voice & video calls are not supported in WhatsFork",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Call,
-                            contentDescription = "Call",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                     Box {
                         IconButton(onClick = { showOverflowMenu = true }) {
                             Icon(
@@ -1237,7 +1221,9 @@ fun ChatDetailScreen(
                                                         fg = MaterialTheme.colorScheme.onPrimaryContainer,
                                                         onClick = {
                                                             activeInlineTray = 0
-                                                            showInAppMediaPicker = true
+                                                            visualMediaPicker.launch(
+                                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                                            )
                                                         }
                                                     )
                                                     InlineTrayAction(
@@ -1247,9 +1233,7 @@ fun ChatDetailScreen(
                                                         fg = MaterialTheme.colorScheme.onSecondaryContainer,
                                                         onClick = {
                                                             activeInlineTray = 0
-                                                            visualMediaPicker.launch(
-                                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                                            )
+                                                            showInAppMediaPicker = true
                                                         }
                                                     )
                                                     InlineTrayAction(

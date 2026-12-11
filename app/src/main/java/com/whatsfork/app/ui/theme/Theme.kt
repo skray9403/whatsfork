@@ -44,6 +44,10 @@ private fun ColorScheme.animated(reducedMotion: Boolean): ColorScheme = copy(
     onSecondary = animateThemeColor(onSecondary, reducedMotion),
     secondaryContainer = animateThemeColor(secondaryContainer, reducedMotion),
     onSecondaryContainer = animateThemeColor(onSecondaryContainer, reducedMotion),
+    tertiary = animateThemeColor(tertiary, reducedMotion),
+    onTertiary = animateThemeColor(onTertiary, reducedMotion),
+    tertiaryContainer = animateThemeColor(tertiaryContainer, reducedMotion),
+    onTertiaryContainer = animateThemeColor(onTertiaryContainer, reducedMotion),
     background = animateThemeColor(background, reducedMotion),
     onBackground = animateThemeColor(onBackground, reducedMotion),
     surface = animateThemeColor(surface, reducedMotion),
@@ -55,7 +59,12 @@ private fun ColorScheme.animated(reducedMotion: Boolean): ColorScheme = copy(
     surfaceContainer = animateThemeColor(surfaceContainer, reducedMotion),
     surfaceContainerHigh = animateThemeColor(surfaceContainerHigh, reducedMotion),
     surfaceContainerHighest = animateThemeColor(surfaceContainerHighest, reducedMotion),
-    outlineVariant = animateThemeColor(outlineVariant, reducedMotion)
+    outline = animateThemeColor(outline, reducedMotion),
+    outlineVariant = animateThemeColor(outlineVariant, reducedMotion),
+    error = animateThemeColor(error, reducedMotion),
+    onError = animateThemeColor(onError, reducedMotion),
+    errorContainer = animateThemeColor(errorContainer, reducedMotion),
+    onErrorContainer = animateThemeColor(onErrorContainer, reducedMotion)
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
