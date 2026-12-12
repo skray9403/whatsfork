@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   pull_request:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -43,8 +46,12 @@ jobs:
           bash build_android.sh
       - name: Build R8-Optimized CI APK
         run: gradle assembleCiDebug --no-daemon --stacktrace
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: Copy APK for Release
+        run: cp app/build/outputs/apk/ciDebug/*.apk WhatsFork.apk
+
+      - name: Publish Rolling Release (ci-latest)
+        uses: softprops/action-gh-release@v2
         with:
-          name: whatsfork-debug-apk
-          path: app/build/outputs/apk/ciDebug/*.apk
+          tag_name: ci-latest
+          name: WhatsFork (Latest CI)
+          files: WhatsFork.apk

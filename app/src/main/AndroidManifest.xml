@@ -67,5 +67,9 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <provider
+            android:name=".bridge.LightOsBridgeProvider"
+            android:authorities="${applicationId}.lightos"
+            android:exported="true" />
     </application>
 </manifest>
