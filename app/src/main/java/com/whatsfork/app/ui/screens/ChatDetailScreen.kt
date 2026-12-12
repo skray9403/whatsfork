@@ -27,6 +27,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -138,7 +139,10 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.RadioButton
 import androidx.compose.ui.layout.ContentScale
@@ -165,6 +169,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil3.compose.AsyncImage
 import com.whatsfork.app.bridge.WaGroupInfo
+import com.whatsfork.app.bridge.WaGroupParticipant
 import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.db.OutboxStatus
@@ -216,6 +221,8 @@ fun ChatDetailScreen(
     onVotePoll: (MessageEntity, List<String>) -> Unit = { _, _ -> },
     availableForwardChats: List<ChatEntity> = emptyList(),
     onForwardMessage: (MessageEntity, List<String>) -> Unit = { _, _ -> },
+    linkPreviewsEnabled: Boolean = true,
+    groupParticipants: List<WaGroupParticipant> = emptyList(),
     onLoadOlderMessages: (() -> Unit)? = null,
     receiptTimestampsProvider: (MessageEntity) -> ReceiptTimestamps? = { null },
     onTypingChange: (Boolean) -> Unit,
@@ -241,7 +248,13 @@ fun ChatDetailScreen(
     var replyingToMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var editingMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var selectedContextMsg by remember { mutableStateOf<MessageEntity?>(null) }
-    var forwardingMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var multiSelectedMsgIds by remember { mutableStateOf(setOf<String>()) }
+    var forwardingMsgs by remember { mutableStateOf<List<MessageEntity>>(emptyList()) }
+    var isRecordingLocked by remember { mutableStateOf(false) }
+    var recordingAmplitudes by remember { mutableStateOf<List<Float>>(emptyList()) }
+    BackHandler(enabled = multiSelectedMsgIds.isNotEmpty()) {
+        multiSelectedMsgIds = emptySet()
+    }
     var failedSheetMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var activeInlineTray by remember { mutableIntStateOf(0) } // 0=none, 1=attach, 2=emoji
@@ -313,12 +326,19 @@ fun ChatDetailScreen(
     LaunchedEffect(isRecording) {
         if (!isRecording) {
             recordingSeconds = 0
+            isRecordingLocked = false
+            recordingAmplitudes = emptyList()
             return@LaunchedEffect
         }
         recordingSeconds = 0
+        recordingAmplitudes = emptyList()
+        var ticks = 0
         while (isRecording) {
-            delay(1_000L)
-            recordingSeconds += 1
+            val amp = recorder.currentAmplitudeFraction()
+            recordingAmplitudes = (recordingAmplitudes + amp).takeLast(20)
+            delay(100L)
+            ticks += 1
+            if (ticks % 10 == 0) recordingSeconds += 1
         }
     }
 
@@ -379,7 +399,64 @@ fun ChatDetailScreen(
             }
 
             // 1:1 2026 Google Messages Top App Bar on `surfaceContainer`
-            FloatingPillHeader(
+            if (multiSelectedMsgIds.isNotEmpty()) {
+                val selectedMessages = remember(messages, multiSelectedMsgIds) {
+                    messages.filter { it.clientMsgId in multiSelectedMsgIds }
+                }
+                FloatingPillHeader(
+                    title = "${selectedMessages.size} selected",
+                    leadingIcon = Icons.Rounded.Close,
+                    leadingDescription = "Clear selection",
+                    onLeadingClick = { multiSelectedMsgIds = emptySet() },
+                    trailingContent = {
+                        IconButton(
+                            onClick = {
+                                val combined = selectedMessages.mapNotNull { it.body.takeIf(String::isNotBlank) }.joinToString("
+")
+                                if (combined.isNotBlank()) {
+                                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                                        ?.setPrimaryClip(ClipData.newPlainText("messages", combined))
+                                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                }
+                                multiSelectedMsgIds = emptySet()
+                            }
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy selected", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(
+                            onClick = {
+                                selectedMessages.forEach { m ->
+                                    val key = m.serverMsgId ?: m.clientMsgId
+                                    onStarMessage(m, key !in starredMessageIds)
+                                }
+                                multiSelectedMsgIds = emptySet()
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Star, contentDescription = "Star selected", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (availableForwardChats.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    val eligible = selectedMessages.filter { !it.isDeleted && !it.isUndecryptable }
+                                    multiSelectedMsgIds = emptySet()
+                                    if (eligible.isNotEmpty()) forwardingMsgs = eligible
+                                }
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Forward selected", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                selectedMessages.forEach { onDeleteMessage(it.clientMsgId) }
+                                multiSelectedMsgIds = emptySet()
+                            }
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                )
+            } else FloatingPillHeader(
                 title = chat?.let { ContactPhoneFormatter.formatChatTitle(it.displayName, it.jid, it.phoneNumber) } ?: "Chat",
                 subtitle = headerSubtitle,
                 avatarKey = chat?.jid ?: "chat",
@@ -786,7 +863,19 @@ fun ChatDetailScreen(
                                                 } else null,
                                                 isLatestOutgoing = isInLatestOutgoingCluster,
                                                 isStarred = (msg.serverMsgId ?: msg.clientMsgId) in starredMessageIds,
-                                                onBubbleTapOrLongPress = { selectedContextMsg = msg },
+                                                isMultiSelected = msg.clientMsgId in multiSelectedMsgIds,
+                                                linkPreviewsEnabled = linkPreviewsEnabled,
+                                                onBubbleTapOrLongPress = {
+                                                    if (multiSelectedMsgIds.isNotEmpty()) {
+                                                        multiSelectedMsgIds = if (msg.clientMsgId in multiSelectedMsgIds) {
+                                                            multiSelectedMsgIds - msg.clientMsgId
+                                                        } else {
+                                                            multiSelectedMsgIds + msg.clientMsgId
+                                                        }
+                                                    } else {
+                                                        selectedContextMsg = msg
+                                                    }
+                                                },
                                                 onFailedTap = { failedSheetMsg = msg },
                                                 onUndecryptableTap = { onRetryUndecryptable(msg) },
                                                 onMediaTap = {
@@ -875,13 +964,39 @@ fun ChatDetailScreen(
                                                 tint = MaterialTheme.colorScheme.onErrorContainer
                                             )
                                         }
-                                        Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = "Recording  %d:%02d".format(recordingSeconds / 60, recordingSeconds % 60),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            modifier = Modifier.weight(1f)
+                                            text = "%d:%02d".format(recordingSeconds / 60, recordingSeconds % 60),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
                                         )
+                                        Spacer(Modifier.width(10.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(24.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            val bars = if (recordingAmplitudes.isEmpty()) List(14) { 0.15f } else recordingAmplitudes.takeLast(16)
+                                            bars.forEach { level ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(3.dp)
+                                                        .height((6f + level * 18f).dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f))
+                                                )
+                                            }
+                                        }
+                                        IconButton(onClick = { isRecordingLocked = !isRecordingLocked }) {
+                                            Icon(
+                                                imageVector = if (isRecordingLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                                contentDescription = if (isRecordingLocked) "Recording locked hands-free" else "Lock hands-free recording",
+                                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                                 Spacer(Modifier.width(8.dp))
@@ -919,6 +1034,60 @@ fun ChatDetailScreen(
                                     shadowElevation = 0.dp
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
+                                        val mentionQuery = remember(draftText, isGroupChat, groupParticipants) {
+                                            if (!isGroupChat || groupParticipants.isEmpty()) null
+                                            else {
+                                                val match = Regex("""(?:^|\s)@([A-Za-z0-9._\-]{0,24})$""").find(draftText)
+                                                match?.groupValues?.getOrNull(1)
+                                            }
+                                        }
+                                        val mentionMatches = remember(mentionQuery, groupParticipants) {
+                                            val q = mentionQuery ?: return@remember emptyList()
+                                            groupParticipants.filter { p ->
+                                                val label = ContactPhoneFormatter.formatChatTitle(p.phone, p.jid, p.phone)
+                                                q.isEmpty() || label.contains(q, ignoreCase = true) || p.jid.contains(q, ignoreCase = true)
+                                            }.take(5)
+                                        }
+                                        if (mentionMatches.isNotEmpty()) {
+                                            Surface(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 8.dp, end = 8.dp, top = 8.dp),
+                                                shape = RoundedCornerShape(18.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLowest
+                                            ) {
+                                                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                                    mentionMatches.forEach { participant ->
+                                                        val label = ContactPhoneFormatter.formatChatTitle(
+                                                            participant.phone,
+                                                            participant.jid,
+                                                            participant.phone
+                                                        )
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clickable {
+                                                                    val atIdx = draftText.lastIndexOf('@')
+                                                                    if (atIdx >= 0) {
+                                                                        draftText = draftText.substring(0, atIdx) + "@$label "
+                                                                    }
+                                                                }
+                                                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = "@$label",
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = MaterialTheme.colorScheme.primary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                         val activeBannerTitle = when {
                                             editingMsg != null -> "Edit message"
                                             replyingToMsg != null -> if (replyingToMsg?.fromMe == true) {
@@ -1372,8 +1541,9 @@ fun ChatDetailScreen(
                     replyingToMsg = msg
                 },
                 onForward = if (availableForwardChats.isNotEmpty() && !msg.isDeleted && !msg.isUndecryptable) {
-                    { forwardingMsg = msg }
+                    { forwardingMsgs = listOf(msg) }
                 } else null,
+                onSelect = { multiSelectedMsgIds = setOf(msg.clientMsgId) },
                 onEdit = {
                     replyingToMsg = null
                     editingMsg = msg
@@ -1700,9 +1870,10 @@ fun ChatDetailScreen(
         }
     }
 
-    forwardingMsg?.let { msgToForward ->
-            var forwardQuery by remember(msgToForward.clientMsgId) { mutableStateOf("") }
-            var selectedTargets by remember(msgToForward.clientMsgId) { mutableStateOf(setOf<String>()) }
+    if (forwardingMsgs.isNotEmpty()) {
+            val forwardKey = forwardingMsgs.first().clientMsgId + "_" + forwardingMsgs.size
+            var forwardQuery by remember(forwardKey) { mutableStateOf("") }
+            var selectedTargets by remember(forwardKey) { mutableStateOf(setOf<String>()) }
             val filteredChats = remember(availableForwardChats, forwardQuery) {
                 val q = forwardQuery.trim()
                 if (q.isEmpty()) availableForwardChats
@@ -1713,7 +1884,7 @@ fun ChatDetailScreen(
                 }
             }
             ModalBottomSheet(
-                onDismissRequest = { forwardingMsg = null },
+                onDismissRequest = { forwardingMsgs = emptyList() },
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Column(
@@ -1724,7 +1895,7 @@ fun ChatDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Forward to…",
+                        text = if (forwardingMsgs.size == 1) "Forward to…" else "Forward ${forwardingMsgs.size} messages to…",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -1790,9 +1961,10 @@ fun ChatDetailScreen(
                     Button(
                         onClick = {
                             val targets = selectedTargets.toList()
-                            forwardingMsg = null
+                            val batch = forwardingMsgs
+                            forwardingMsgs = emptyList()
                             if (targets.isNotEmpty()) {
-                                onForwardMessage(msgToForward, targets)
+                                batch.forEach { m -> onForwardMessage(m, targets) }
                             }
                         },
                         enabled = selectedTargets.isNotEmpty(),

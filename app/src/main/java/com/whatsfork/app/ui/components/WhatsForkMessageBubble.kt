@@ -56,6 +56,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import com.whatsfork.app.util.ContactPhoneFormatter
+import com.whatsfork.app.util.LinkPreviewData
+import com.whatsfork.app.util.LinkPreviewFetcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
@@ -111,6 +113,8 @@ fun WhatsForkMessageBubble(
     onRequestSenderAvatar: (() -> Unit)? = null,
     isLatestOutgoing: Boolean = false,
     isStarred: Boolean = false,
+    isMultiSelected: Boolean = false,
+    linkPreviewsEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val semantics = LocalWhatsForkSemantics.current
@@ -192,6 +196,13 @@ fun WhatsForkMessageBubble(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (isMultiSelected) {
+                    Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                } else {
+                    Modifier
+                }
+            )
             .padding(
                 start = if (message.fromMe) 56.dp else if (isIncomingGroup) 10.dp else 14.dp,
                 end = if (message.fromMe) 14.dp else 56.dp,
@@ -418,7 +429,7 @@ fun WhatsForkMessageBubble(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(Color(0xFF1A1C20)),
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLowest),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     val vThumb = videoThumbState?.first
@@ -758,6 +769,73 @@ fun WhatsForkMessageBubble(
                                 )
                             }
                     )
+                    if (linkPreviewsEnabled && !hasMedia) {
+                        val previewUrl = remember(message.body) { LinkPreviewFetcher.extractFirstHttpUrl(message.body) }
+                        if (previewUrl != null) {
+                            var previewData by remember(previewUrl) {
+                                mutableStateOf<LinkPreviewData?>(LinkPreviewFetcher.getCached(previewUrl))
+                            }
+                            LaunchedEffect(previewUrl) {
+                                if (previewData == null) {
+                                    previewData = LinkPreviewFetcher.fetch(previewUrl)
+                                }
+                            }
+                            previewData?.let { preview ->
+                                Spacer(Modifier.height(6.dp))
+                                Surface(
+                                    onClick = { runCatching { uriHandler.openUri(preview.url) } },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = contentColor.copy(alpha = 0.10f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = preview.domain,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = contentColor.copy(alpha = 0.72f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = preview.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = contentColor,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (!preview.description.isNullOrBlank()) {
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    text = preview.description,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = contentColor.copy(alpha = 0.78f),
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (!preview.imageUrl.isNullOrBlank()) {
+                                            Spacer(Modifier.width(10.dp))
+                                            AsyncImage(
+                                                model = preview.imageUrl,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(52.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (isStarred || message.isEdited) {

@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import com.whatsfork.app.WhatsForkApplication
 import com.whatsfork.app.bridge.WaEvent
 import com.whatsfork.app.bridge.WaGroupInfo
+import com.whatsfork.app.bridge.WaGroupParticipant
 import com.whatsfork.app.data.db.ChatEntity
 import com.whatsfork.app.data.db.MessageEntity
 import com.whatsfork.app.data.db.StatusEntity
@@ -517,6 +518,12 @@ fun WhatsForkApp(
                                             val msgs by app.syncRepository.observeMessages(selectedJid).collectAsState(initial = emptyList())
                                             val typingByChat by app.syncRepository.typingByChat.collectAsState()
                                             val presenceByChat by app.syncRepository.presenceByChat.collectAsState()
+                                            var groupParts by remember(selectedJid) { mutableStateOf<List<WaGroupParticipant>>(emptyList()) }
+                                            LaunchedEffect(selectedJid, chat?.isGroup) {
+                                                if (chat?.isGroup == true) {
+                                                    groupParts = app.syncRepository.fetchGroupInfo(selectedJid)?.participants.orEmpty()
+                                                }
+                                            }
                                             AnimatedPane {
                                                 ChatDetailScreen(
                                                     chat = chat,
@@ -596,6 +603,8 @@ fun WhatsForkApp(
                                                             }
                                                         }
                                                     },
+                                                    linkPreviewsEnabled = !prefs.disableLinkPreviews,
+                                                    groupParticipants = groupParts,
                                                     onTypingChange = { composing ->
                                                         scope.launch { app.syncRepository.sendTyping(selectedJid, composing) }
                                                     },
@@ -707,6 +716,12 @@ fun WhatsForkApp(
                                 LaunchedEffect(route.chatJid) {
                                     app.syncRepository.subscribePresence(route.chatJid)
                                 }
+                                var groupParts by remember(route.chatJid) { mutableStateOf<List<WaGroupParticipant>>(emptyList()) }
+                                LaunchedEffect(route.chatJid, chat?.isGroup) {
+                                    if (chat?.isGroup == true) {
+                                        groupParts = app.syncRepository.fetchGroupInfo(route.chatJid)?.participants.orEmpty()
+                                    }
+                                }
                                 ChatDetailScreen(
                                     chat = chat,
                                     messages = msgs,
@@ -797,6 +812,8 @@ fun WhatsForkApp(
                                             }
                                         }
                                     },
+                                    linkPreviewsEnabled = !prefs.disableLinkPreviews,
+                                    groupParticipants = groupParts,
                                     onLoadOlderMessages = {
                                         scope.launch {
                                             val res = app.syncRepository.fetchChatHistory(route.chatJid, 50)

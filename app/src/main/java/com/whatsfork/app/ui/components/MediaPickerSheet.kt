@@ -303,7 +303,7 @@ fun InAppMediaPickerSheet(
                         .fillMaxWidth()
                         .weight(1f),
                     shape = RoundedCornerShape(topStart = sheetCornerRadius, topEnd = sheetCornerRadius),
-                    color = Color(0xFF121214),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     contentColor = Color.White
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -956,7 +956,7 @@ private fun GalleryTile(
     Box(
         modifier = Modifier
             .aspectRatio(1f)
-            .background(Color(0xFF1D1E22))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clickable(onClick = onClick)
     ) {
         if (item.isVideo) {
@@ -988,7 +988,7 @@ private fun GalleryTile(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF22242A)),
+                        .background(MaterialTheme.colorScheme.surfaceContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1114,7 +1114,7 @@ private fun MediaCaptionPreviewDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0E0E10))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                 .imePadding()
         ) {
             // Subtle ambient blurred background of the active photo
@@ -1129,7 +1129,7 @@ private fun MediaCaptionPreviewDialog(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF0E0E10).copy(alpha = 0.72f))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.72f))
             )
 
             Column(
@@ -1198,7 +1198,7 @@ private fun MediaCaptionPreviewDialog(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(RoundedCornerShape(24.dp))
-                            .background(Color(0xFF1A1C20))
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
                     ) {
                         AsyncImage(
                             model = activeItem.uri,
@@ -1271,7 +1271,7 @@ private fun MediaCaptionPreviewDialog(
                             .weight(1f)
                             .heightIn(min = 52.dp),
                         shape = RoundedCornerShape(26.dp),
-                        color = Color(0xFF23252A)
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
                         Box(
                             modifier = Modifier

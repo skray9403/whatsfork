@@ -620,7 +620,7 @@ fun StatusViewerOverlay(
     val mediaFile = resolvedPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
     val isVideoFile = mediaFile?.extension?.lowercase(Locale.US) in setOf("mp4", "mkv", "3gp", "webm")
     val isImmersiveDark = mediaFile != null || isLoadingMedia
-    val bgColor = if (isImmersiveDark) Color(0xFF0E0E10) else MaterialTheme.colorScheme.surface
+    val bgColor = if (isImmersiveDark) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.surface
     val fgColor = if (isImmersiveDark) Color.White else MaterialTheme.colorScheme.onSurface
     val subFgColor = if (isImmersiveDark) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
 

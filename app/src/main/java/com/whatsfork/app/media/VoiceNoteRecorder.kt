@@ -72,6 +72,13 @@ class VoiceNoteRecorder(private val context: Context) {
         }
     }
 
+    fun currentAmplitudeFraction(): Float {
+        val mr = recorder ?: return 0f
+        return runCatching {
+            (mr.maxAmplitude.toFloat() / 32767f).coerceIn(0f, 1f)
+        }.getOrDefault(0f)
+    }
+
     fun stop(): RecordedVoiceNote? {
         val mr = recorder ?: return null
         val file = outputFile
