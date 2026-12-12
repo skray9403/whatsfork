@@ -205,6 +205,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.SmallFloatingActionButton
 import com.whatsfork.app.ui.theme.LocalReducedMotion
 
@@ -937,7 +938,7 @@ fun ChatDetailScreen(
                     // Spring-animated scroll-to-bottom floating pill
                     val scrollPillBottom = (if (replyingToMsg != null || editingMsg != null) 142.dp else 92.dp) +
                         (if (activeInlineTray != 0) trackedTrayHeightDp + 10.dp else 0.dp)
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = showScrollToBottom && messages.isNotEmpty(),
                         enter = scaleIn(animationSpec = GoogleMessagesMotion.snappySpring()) + fadeIn(),
                         exit = scaleOut(animationSpec = GoogleMessagesMotion.snappySpring()) + fadeOut(),
