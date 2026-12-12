@@ -1033,8 +1033,9 @@ fun ChatDetailScreen(
                                     shadowElevation = 0.dp
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
-                                        val mentionQuery = remember(draftText, isGroupChat, groupParticipants) {
-                                            if (!isGroupChat || groupParticipants.isEmpty()) null
+                                        val isGroup = chat?.isGroup == true
+                                        val mentionQuery = remember(draftText, isGroup, groupParticipants) {
+                                            if (!isGroup || groupParticipants.isEmpty()) null
                                             else {
                                                 val match = Regex("""(?:^|\s)@([A-Za-z0-9._\-]{0,24})$""").find(draftText)
                                                 match?.groupValues?.getOrNull(1)

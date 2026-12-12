@@ -89,10 +89,10 @@ object LinkPreviewFetcher {
 
     private fun decodeEntities(raw: String): String = raw
         .replace("&amp;", "&")
-        .replace("&quot;", """)
+        .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&apos;", "'")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
-        .replace(Regex("""\s+"""), " ")
+        .replace(Regex("\\s+"), " ")
 }
