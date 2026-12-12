@@ -55,6 +55,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import android.util.Log
+import androidx.room.withTransaction
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class ReceiptTimestamps(
     val deliveredAtMs: Long? = null,
@@ -124,6 +128,9 @@ class SyncRepository(
     private val _avatarPaths = MutableStateFlow<Map<String, String>>(emptyMap())
     val avatarPaths: StateFlow<Map<String, String>> = _avatarPaths.asStateFlow()
     private val avatarFetchSemaphore = Semaphore(4)
+    private val mediaDownloadSemaphore = Semaphore(3)
+    private val outboxMutex = Mutex()
+    private val outboxRetryCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val attemptedAvatars = ConcurrentHashMap.newKeySet<String>()
     private val receiptTimestamps = ConcurrentHashMap<String, ReceiptTimestamps>()
     private val lastHistoryFetchByChat = ConcurrentHashMap<String, Long>()
@@ -142,7 +149,10 @@ class SyncRepository(
         hydrateCachedAvatar("me")
         scope.launch {
             bridge.events.collect { event ->
-                handleEvent(event)
+                runCatching { handleEvent(event) }
+                    .onFailure { err ->
+                        Log.e("WhatsForkSync", "Error handling ${event::class.simpleName}", err)
+                    }
             }
         }
     }
@@ -574,9 +584,11 @@ class SyncRepository(
     }
 
     suspend fun flushPendingOutbox() {
-        if (bridge.connectionState.value != ConnectionState.CONNECTED) return
-        db.messageDao().getPendingOutbox().forEach { pending ->
-            dispatchPendingMessage(pending)
+        outboxMutex.withLock {
+            if (bridge.connectionState.value != ConnectionState.CONNECTED) return@withLock
+            db.messageDao().getPendingOutbox().forEach { pending ->
+                dispatchPendingMessage(pending)
+            }
         }
     }
 
@@ -664,9 +676,36 @@ class SyncRepository(
             }
         }
         if (result.isFailure) {
-            db.messageDao().updateOutboxStatus(msg.clientMsgId, OutboxStatus.FAILED)
+            val errMsg = result.exceptionOrNull()?.message.orEmpty().lowercase()
+            val isTransient = bridge.connectionState.value != ConnectionState.CONNECTED ||
+                errMsg.contains("not connected") ||
+                errMsg.contains("disconnected") ||
+                errMsg.contains("timeout") ||
+                errMsg.contains("broken pipe") ||
+                errMsg.contains("reset by peer") ||
+                errMsg.contains("socket") ||
+                errMsg.contains("network")
+            val attempts = outboxRetryCounts.merge(msg.clientMsgId, 1, Int::plus) ?: 1
+            if (isTransient && attempts <= 3) {
+                db.messageDao().updateOutboxStatus(msg.clientMsgId, OutboxStatus.PENDING)
+                if (bridge.connectionState.value == ConnectionState.CONNECTED) {
+                    val backoffMs = when (attempts) {
+                        1 -> 2_000L
+                        2 -> 5_000L
+                        else -> 12_000L
+                    }
+                    scope.launch {
+                        delay(backoffMs)
+                        flushPendingOutbox()
+                    }
+                }
+            } else {
+                outboxRetryCounts.remove(msg.clientMsgId)
+                db.messageDao().updateOutboxStatus(msg.clientMsgId, OutboxStatus.FAILED)
+            }
             return
         }
+        outboxRetryCounts.remove(msg.clientMsgId)
         val parsed = runCatching { JSONObject(result.getOrNull().orEmpty()) }.getOrNull()
         val serverId = parsed?.optString("serverId")?.takeIf { it.isNotEmpty() }
         val rawProto = parsed?.optString("rawProtoBase64")?.takeIf { it.isNotEmpty() }
@@ -1492,7 +1531,7 @@ class SyncRepository(
 
         // 3. Apply resolved names to existing Room chats whose displayName is still numeric/raw
         val chats = db.chatDao().getAllChatsOnce()
-        var updated = 0
+        val updates = mutableListOf<Pair<String, String>>()
         for (chat in chats) {
             if (chat.isGroup) continue
             val resolved = nameByJid[chat.jid]
@@ -1500,11 +1539,18 @@ class SyncRepository(
                     .firstNotNullOfOrNull { nameByPhoneKey[it] }
             if (!resolved.isNullOrBlank() && resolved != chat.displayName) {
                 if (ContactPhoneFormatter.isUnformattedNumericName(chat.displayName) || hasPerm) {
-                    db.chatDao().updateDisplayName(chat.jid, resolved)
-                    updated++
+                    updates.add(chat.jid to resolved)
                 }
             }
         }
+        if (updates.isNotEmpty()) {
+            db.withTransaction {
+                for ((jid, name) in updates) {
+                    db.chatDao().updateDisplayName(jid, name)
+                }
+            }
+        }
+        val updated = updates.size
         updated + resolveUnresolvedUserChats()
     }
 
@@ -1811,28 +1857,30 @@ class SyncRepository(
             return@withContext Result.failure(IllegalStateException("Download already in progress"))
         }
         try {
-            db.messageDao().updateMediaProgress(msg.clientMsgId, 0.35f)
-            val params = mutableMapOf<String, Any>(
-                "rawProtoBase64" to rawProto,
-                "destCachePath" to dest.absolutePath,
-                "chatJid" to msg.chatJid,
-                "targetMsgId" to (msg.serverMsgId?.takeIf { it.isNotBlank() } ?: msg.clientMsgId),
-                "targetFromMe" to msg.fromMe
-            )
-            if (msg.senderJid.isNotBlank() && msg.senderJid != "me") {
-                params["senderJid"] = msg.senderJid
-            }
-            val res = bridge.sendCommand(
-                type = "DOWNLOAD_MEDIA",
-                params = params
-            )
-            if (res.isSuccess && dest.exists() && dest.length() > 0L) {
-                db.messageDao().setMediaPath(msg.clientMsgId, dest.absolutePath)
-                Result.success(dest)
-            } else {
-                if (dest.exists() && dest.length() == 0L) dest.delete()
-                db.messageDao().updateMediaProgress(msg.clientMsgId, null)
-                Result.failure(res.exceptionOrNull() ?: IllegalStateException("Media download failed"))
+            mediaDownloadSemaphore.withPermit {
+                db.messageDao().updateMediaProgress(msg.clientMsgId, 0.35f)
+                val params = mutableMapOf<String, Any>(
+                    "rawProtoBase64" to rawProto,
+                    "destCachePath" to dest.absolutePath,
+                    "chatJid" to msg.chatJid,
+                    "targetMsgId" to (msg.serverMsgId?.takeIf { it.isNotBlank() } ?: msg.clientMsgId),
+                    "targetFromMe" to msg.fromMe
+                )
+                if (msg.senderJid.isNotBlank() && msg.senderJid != "me") {
+                    params["senderJid"] = msg.senderJid
+                }
+                val res = bridge.sendCommand(
+                    type = "DOWNLOAD_MEDIA",
+                    params = params
+                )
+                if (res.isSuccess && dest.exists() && dest.length() > 0L) {
+                    db.messageDao().setMediaPath(msg.clientMsgId, dest.absolutePath)
+                    Result.success(dest)
+                } else {
+                    if (dest.exists() && dest.length() == 0L) dest.delete()
+                    db.messageDao().updateMediaProgress(msg.clientMsgId, null)
+                    Result.failure(res.exceptionOrNull() ?: IllegalStateException("Media download failed"))
+                }
             }
         } finally {
             inFlightMediaDownloads.remove(msg.clientMsgId)
@@ -2013,8 +2061,8 @@ class SyncRepository(
         when (event) {
             is WaEvent.Connected -> {
                 attemptedAvatars.clear()
-                flushPendingOutbox()
-                ensureAvatarLoaded("me", preview = false, forceRefresh = true)
+                scope.launch { flushPendingOutbox() }
+                scope.launch { ensureAvatarLoaded("me", preview = false, forceRefresh = true) }
                 val currentPrefs = prefs.preferences.firstOrNull()
                 if (event.pushName.isNotBlank() && currentPrefs != null && currentPrefs.profileName.isBlank()) {
                     prefs.setProfile(event.pushName.trim(), currentPrefs.profileAbout)
@@ -2036,7 +2084,7 @@ class SyncRepository(
             is WaEvent.LoggedOut14d -> handleLoggedOutPreservingArchive()
             is WaEvent.ContactsSync -> {
                 _contacts.value = event.contacts.sortedBy { it.name.lowercase() }
-                syncContactsAndEnrichChats()
+                scope.launch { syncContactsAndEnrichChats() }
             }
             is WaEvent.HistorySyncData -> {
                 val existingByJid = db.chatDao().getAllChatsOnce().associateBy { it.jid }
@@ -2079,8 +2127,9 @@ class SyncRepository(
                             lastMessagePreview = resolvedPreview,
                             lastMessageTimestampMs = resolvedTs,
                             unreadCount = c.unreadCount,
-                            isPinned = c.isPinned,
-                            isArchived = c.isArchived,
+                            isPinned = c.isPinned || (prev?.isPinned == true),
+                            isMuted = prev?.isMuted ?: false,
+                            isArchived = c.isArchived || (prev?.isArchived == true),
                             isGroup = c.isGroup
                         )
                     }
@@ -2149,43 +2198,49 @@ class SyncRepository(
                 if (prior != null && prior.isUndecryptable) {
                     db.messageDao().resolveUndecryptable(event.msgId, event.text)
                 }
-                val existing = db.chatDao().getChat(event.chatJid)
-                val phone = event.chatJid.substringBefore("@")
-                val fallbackName = event.pushName.ifBlank { "+$phone" }
-                val updatedChat = existing?.copy(
-                    lastMessagePreview = event.text,
-                    lastMessageTimestampMs = event.timestampMs,
-                    unreadCount = if (event.fromMe) existing.unreadCount else existing.unreadCount + 1
-                ) ?: ChatEntity(
-                    jid = event.chatJid,
-                    displayName = fallbackName,
-                    phoneNumber = phone,
-                    lastMessagePreview = event.text,
-                    lastMessageTimestampMs = event.timestampMs,
-                    unreadCount = if (event.fromMe) 0 else 1,
-                    isGroup = event.chatJid.endsWith("@g.us")
-                )
-                db.chatDao().upsertChats(listOf(updatedChat))
-                db.messageDao().upsertMessage(
-                    MessageEntity(
-                        clientMsgId = event.msgId,
-                        serverMsgId = event.msgId,
-                        chatJid = event.chatJid,
-                        senderJid = event.senderJid,
-                        senderName = event.pushName.ifBlank { event.senderJid },
-                        body = event.text,
-                        timestampMs = event.timestampMs,
-                        fromMe = event.fromMe,
-                        outboxStatus = OutboxStatus.DELIVERED,
-                        mediaLabel = formatMediaLabel(event.mediaType, event.fileName),
-                        mediaType = event.mediaType,
-                        fileName = event.fileName,
-                        mimeType = event.mimeType,
-                        fileLength = event.fileLength,
-                        replyToMsgId = event.replyToMsgId,
-                        rawProtoBase64 = event.rawProtoBase64
+                val resolvedPreview = event.text.ifBlank {
+                    formatMediaLabel(event.mediaType, event.fileName).orEmpty()
+                }
+                val updatedChat = db.withTransaction {
+                    val existing = db.chatDao().getChat(event.chatJid)
+                    val phone = event.chatJid.substringBefore("@")
+                    val fallbackName = event.pushName.ifBlank { "+$phone" }
+                    val nextChat = existing?.copy(
+                        lastMessagePreview = resolvedPreview.ifBlank { existing.lastMessagePreview },
+                        lastMessageTimestampMs = maxOf(existing.lastMessageTimestampMs, event.timestampMs),
+                        unreadCount = if (event.fromMe) existing.unreadCount else existing.unreadCount + 1
+                    ) ?: ChatEntity(
+                        jid = event.chatJid,
+                        displayName = fallbackName,
+                        phoneNumber = phone,
+                        lastMessagePreview = resolvedPreview,
+                        lastMessageTimestampMs = event.timestampMs,
+                        unreadCount = if (event.fromMe) 0 else 1,
+                        isGroup = event.chatJid.endsWith("@g.us")
                     )
-                )
+                    db.chatDao().upsertChats(listOf(nextChat))
+                    db.messageDao().upsertMessage(
+                        MessageEntity(
+                            clientMsgId = event.msgId,
+                            serverMsgId = event.msgId,
+                            chatJid = event.chatJid,
+                            senderJid = event.senderJid,
+                            senderName = event.pushName.ifBlank { event.senderJid },
+                            body = event.text,
+                            timestampMs = event.timestampMs,
+                            fromMe = event.fromMe,
+                            outboxStatus = OutboxStatus.DELIVERED,
+                            mediaLabel = formatMediaLabel(event.mediaType, event.fileName),
+                            mediaType = event.mediaType,
+                            fileName = event.fileName,
+                            mimeType = event.mimeType,
+                            fileLength = event.fileLength,
+                            replyToMsgId = event.replyToMsgId,
+                            rawProtoBase64 = event.rawProtoBase64
+                        )
+                    )
+                    nextChat
+                }
                 if (!event.fromMe && !updatedChat.isMuted) {
                     val lockMode = prefs.preferences.firstOrNull()?.lockScreenContentMode
                         ?: LockScreenContentMode.FULL

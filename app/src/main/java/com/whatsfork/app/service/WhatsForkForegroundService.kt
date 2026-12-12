@@ -22,8 +22,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 
 class WhatsForkForegroundService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile
@@ -49,6 +52,8 @@ class WhatsForkForegroundService : Service() {
             val cm = getSystemService(ConnectivityManager::class.java)
             runCatching { cm.unregisterNetworkCallback(cb) }
         }
+        networkCallback = null
+        serviceScope.cancel()
         super.onDestroy()
     }
 
@@ -71,7 +76,17 @@ class WhatsForkForegroundService : Service() {
                 if (lastNetwork != network) {
                     lastNetwork = network
                     acquireTransientWakeLock()
-                    (application as? WhatsForkApplication)?.bridge?.sendCommand("RECONNECT_NETWORK")
+                    serviceScope.launch {
+                        runCatching {
+                            (application as? WhatsForkApplication)?.bridge?.sendCommand("RECONNECT_NETWORK")
+                        }
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (lastNetwork == network) {
+                    lastNetwork = null
                 }
             }
         }

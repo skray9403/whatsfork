@@ -112,16 +112,18 @@ interface MessageDao {
 
     @Transaction
     suspend fun insertHistoryChunk(chats: List<ChatEntity>, messages: List<MessageEntity>) {
-        // 500-message Room transaction chunking to avoid UI freezes and OOM
-        for (chat in chats) {
-            upsertChatsInternal(listOf(chat))
+        // Batch chat upserts + 500-message Room transaction chunking to avoid UI freezes and OOM.
+        // Chat rows use REPLACE (SyncRepository preserves local isMuted/displayName/timestamp),
+        // while message rows use IGNORE so existing local mediaPath & reactions are never overwritten.
+        if (chats.isNotEmpty()) {
+            upsertChatsInternal(chats)
         }
         messages.chunked(500).forEach { chunk ->
             insertHistoryBatch(chunk)
         }
     }
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertChatsInternal(chats: List<ChatEntity>)
 
     @Query("UPDATE messages SET outboxStatus = :status, serverMsgId = COALESCE(:serverId, serverMsgId) WHERE clientMsgId = :clientMsgId")

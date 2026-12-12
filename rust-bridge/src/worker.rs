@@ -8,7 +8,7 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -782,6 +782,7 @@ pub struct BridgeRuntime {
     state: Mutex<BridgeState>,
     paused_405: Arc<AtomicBool>,
     history_seen: Arc<AtomicUsize>,
+    last_reconnect_ms: Arc<AtomicU64>,
     client_slot: Arc<Mutex<Option<Arc<Client>>>>,
     contacts: Arc<Mutex<HashMap<String, Value>>>,
 }
@@ -805,6 +806,7 @@ impl BridgeRuntime {
             state: Mutex::new(BridgeState::default()),
             paused_405: Arc::new(AtomicBool::new(false)),
             history_seen: Arc::new(AtomicUsize::new(0)),
+            last_reconnect_ms: Arc::new(AtomicU64::new(0)),
             client_slot: Arc::new(Mutex::new(None)),
             contacts: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -923,6 +925,7 @@ impl BridgeRuntime {
 
         let sink = self.state.lock().unwrap().sink.clone();
         let contacts_ref = self.contacts.clone();
+        let last_reconnect_ms = self.last_reconnect_ms.clone();
 
         self.rt.block_on(async move {
             match cmd.kind.as_str() {
@@ -950,10 +953,20 @@ impl BridgeRuntime {
                     Ok(serde_json::to_vec(&json!({ "code": code }))?)
                 }
                 "RECONNECT_NETWORK" => {
-                    if !client.is_socket_connected() {
+                    // Always force reconnect on real network handoffs (debounced to 3s)
+                    // so half-open/zombie TCP sockets after Wi-Fi<->5G or Doze recover immediately.
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    let prev_ms = last_reconnect_ms.load(Ordering::SeqCst);
+                    let should_reconnect = !client.is_socket_connected()
+                        || now_ms.saturating_sub(prev_ms) >= 3_000;
+                    if should_reconnect {
+                        last_reconnect_ms.store(now_ms, Ordering::SeqCst);
                         client.reconnect_immediately().await;
                     }
-                    Ok(serde_json::to_vec(&json!({ "ok": true }))?)
+                    Ok(serde_json::to_vec(&json!({ "ok": true, "reconnected": should_reconnect }))?)
                 }
                 "LOGOUT" => {
                     let _report = client.logout().await;
