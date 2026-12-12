@@ -43,6 +43,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,11 +82,21 @@ fun WhatsForkFloatingDock(
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
+    val fadeSurface = MaterialTheme.colorScheme.surfaceContainerLowest
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        fadeSurface.copy(alpha = 0.72f),
+                        fadeSurface.copy(alpha = 0.96f)
+                    )
+                )
+            )
             .navigationBarsPadding()
-            .padding(bottom = 10.dp, start = 16.dp, end = 16.dp),
+            .padding(top = 14.dp, bottom = 10.dp, start = 16.dp, end = 16.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
         AnimatedVisibility(

@@ -631,10 +631,18 @@ fun WhatsForkMessageBubble(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (isVoice) {
-                                    Box(
+                                    val barHeights = remember(message.clientMsgId) {
+                                        val seed = message.clientMsgId.hashCode()
+                                        List(24) { idx ->
+                                            val h = ((seed * 31 + idx * 17) xor (idx * 53)) and 0x7FFFFFFF
+                                            val wave = kotlin.math.sin(idx * 0.45) * 0.25 + 0.5
+                                            ((h % 100) / 140f + wave.toFloat() * 0.55f).coerceIn(0.2f, 1f)
+                                        }
+                                    }
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(20.dp)
+                                            .height(26.dp)
                                             .pointerInput(isPlayingVoice, onSeekVoice) {
                                                 detectTapGestures { offset ->
                                                     if (isPlayingVoice && onSeekVoice != null && size.width > 0) {
@@ -642,24 +650,22 @@ fun WhatsForkMessageBubble(
                                                     }
                                                 }
                                             },
-                                        contentAlignment = Alignment.CenterStart
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(4.dp)
-                                                .clip(CircleShape)
-                                                .background(effectiveContentColor.copy(alpha = 0.22f))
-                                        ) {
-                                            if (isPlayingVoice && voiceProgress > 0f) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth(voiceProgress.coerceIn(0f, 1f))
-                                                        .height(4.dp)
-                                                        .clip(CircleShape)
-                                                        .background(effectiveContentColor)
-                                                )
-                                            }
+                                        barHeights.forEachIndexed { idx, frac ->
+                                            val barProgress = (idx + 1f) / barHeights.size.toFloat()
+                                            val filled = isPlayingVoice && barProgress <= voiceProgress
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height((5f + frac * 17f).dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (filled) effectiveContentColor
+                                                        else effectiveContentColor.copy(alpha = 0.28f)
+                                                    )
+                                            )
                                         }
                                     }
                                 } else {

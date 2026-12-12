@@ -128,7 +128,7 @@ fun FloatingPillHeader(
                     val (bg, fg) = googleMessagesAvatarColors(avatarKey, isDark)
                     Surface(
                         modifier = Modifier.size(36.dp),
-                        shape = CircleShape,
+                        shape = if (isGroupAvatar) RoundedCornerShape(11.dp) else CircleShape,
                         color = bg
                     ) {
                         Box(contentAlignment = Alignment.Center) {

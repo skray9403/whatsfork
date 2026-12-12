@@ -1111,16 +1111,17 @@ fun ChatRow(
             .padding(horizontal = if (isSelected || rowPressed) 10.dp else 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val avatarShape = if (chat.isGroup) RoundedCornerShape(14.dp) else CircleShape
         Surface(
             modifier = Modifier
                 .size(44.dp)
-                .clip(CircleShape)
+                .clip(avatarShape)
                 .clearAndSetSemantics {}
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onAvatarLongClick ?: onLongClick
                 ),
-            shape = CircleShape,
+            shape = avatarShape,
             color = when {
                 isSelected -> MaterialTheme.colorScheme.primaryContainer
                 isUnsavedNumber && avatarPath.isNullOrBlank() -> MaterialTheme.colorScheme.surfaceContainerHighest

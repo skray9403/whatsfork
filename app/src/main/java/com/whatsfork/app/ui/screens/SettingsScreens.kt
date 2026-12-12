@@ -1102,6 +1102,7 @@ fun AppearanceSettingsScreen(
     prefs: UserPreferences,
     onSelectTheme: (ThemeMode) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit = {},
+    onToggleAmoledBlack: (Boolean) -> Unit = {},
     onToggleReducedMotion: (Boolean) -> Unit,
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -1155,12 +1156,21 @@ fun AppearanceSettingsScreen(
                     shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
                     color = MaterialTheme.colorScheme.surfaceContainerLow
                 ) {
-                    SettingsSwitchRow(
-                        title = "Dynamic Color",
-                        subtitle = "Adapt palette to your wallpaper (Material You)",
-                        checked = prefs.dynamicColor,
-                        onCheckedChange = onToggleDynamicColor
-                    )
+                    Column {
+                        SettingsSwitchRow(
+                            title = "Dynamic Color",
+                            subtitle = "Adapt palette to your wallpaper (Material You)",
+                            checked = prefs.dynamicColor,
+                            onCheckedChange = onToggleDynamicColor
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "AMOLED Pure Black",
+                            subtitle = "True #000000 dark canvas for OLED displays",
+                            checked = prefs.amoledBlack,
+                            onCheckedChange = onToggleAmoledBlack
+                        )
+                    }
                 }
             }
             item(key = "motion_card") {

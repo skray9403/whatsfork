@@ -687,11 +687,18 @@ fun ChatDetailScreen(
                                                 .padding(top = 14.dp, bottom = 8.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(
-                                                text = formatDayTimeDivider(msg.timestampMs),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f)
+                                            ) {
+                                                Text(
+                                                    text = formatDayTimeDivider(msg.timestampMs),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                                )
+                                            }
                                         }
                                         if (older == null) {
                                             Row(
