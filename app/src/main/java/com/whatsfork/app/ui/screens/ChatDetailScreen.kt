@@ -411,8 +411,7 @@ fun ChatDetailScreen(
                     trailingContent = {
                         IconButton(
                             onClick = {
-                                val combined = selectedMessages.mapNotNull { it.body.takeIf(String::isNotBlank) }.joinToString("
-")
+                                val combined = selectedMessages.mapNotNull { it.body.takeIf(String::isNotBlank) }.joinToString("\n")
                                 if (combined.isNotBlank()) {
                                     (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
                                         ?.setPrimaryClip(ClipData.newPlainText("messages", combined))
