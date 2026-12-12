@@ -203,11 +203,17 @@ fun WhatsForkApp(
                 }
                 Toast.makeText(context, friendly, Toast.LENGTH_LONG).show()
             } else {
-                when (m.mediaType) {
-                    "image", "sticker", null -> {
-                        backStack.add(AppRoute.MediaViewer(file.absolutePath, m.mediaLabel ?: "Media"))
+                val extLower = file.extension.lowercase()
+                val mimeLower = m.mimeType.orEmpty().lowercase()
+                val isInAppVisual = m.mediaType in setOf("image", "sticker", "video", null) ||
+                    mimeLower.startsWith("image/") ||
+                    mimeLower.startsWith("video/") ||
+                    extLower in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "bmp", "mp4", "mkv", "3gp", "webm", "mov", "m4v")
+                when {
+                    isInAppVisual -> {
+                        backStack.add(AppRoute.MediaViewer(file.absolutePath, m.mediaLabel ?: m.fileName ?: "Media"))
                     }
-                    "voice", "audio" -> {
+                    m.mediaType == "voice" || m.mediaType == "audio" -> {
                         Toast.makeText(context, "Voice note downloaded — tap to play", Toast.LENGTH_SHORT).show()
                     }
                     else -> {
@@ -1037,12 +1043,14 @@ fun WhatsForkApp(
                                 onSaveToGallery = { path ->
                                     val file = File(path)
                                     val ext = file.extension.lowercase()
-                                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "image/jpeg"
+                                    val isVid = ext in setOf("mp4", "mkv", "3gp", "webm", "mov", "m4v")
+                                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                                        ?: if (isVid) "video/mp4" else "image/jpeg"
                                     runCatching {
                                         app.syncRepository.saveMediaToDeviceGallery(file, mime)
                                         Toast.makeText(context, "Saved to Gallery", Toast.LENGTH_SHORT).show()
                                     }.onFailure {
-                                        Toast.makeText(context, "Couldn't save image", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Couldn't save media", Toast.LENGTH_SHORT).show()
                                     }
                                 },
                                 onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
@@ -1176,6 +1184,9 @@ fun WhatsForkApp(
                                             }
                                         }
                                     } else null,
+                                    onMarkViewed = { sid ->
+                                        scope.launch { app.syncRepository.markStatusViewed(sid) }
+                                    },
                                     onEnsureMedia = { sid ->
                                         app.syncRepository.ensureStatusMediaDownloaded(sid)?.absolutePath
                                     },

@@ -94,6 +94,7 @@ import java.util.Locale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
 import com.whatsfork.app.ui.theme.LocalExpressiveGradients
+import android.media.ExifInterface
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -275,12 +276,33 @@ fun WhatsForkMessageBubble(
                 }
             }
         }
-        val effectiveAspectRatio = (mediaAspectRatio ?: videoThumbState?.second)?.coerceIn(0.56f, 1.85f)
-        val visualTargetWidth = when {
-            effectiveAspectRatio == null -> 248.dp
-            effectiveAspectRatio < 0.85f -> 212.dp
-            effectiveAspectRatio > 1.25f -> 276.dp
-            else -> 244.dp
+        val effectiveAspectRatio = (mediaAspectRatio ?: videoThumbState?.second)?.coerceIn(0.45f, 2.20f)
+        // Compute exact aspect-preserving (width, height) within max bounds so portrait stays tall
+        // and landscape stays wide without distortion or uniform box sizing.
+        val (visualTargetWidth, visualTargetHeight) = remember(effectiveAspectRatio) {
+            if (effectiveAspectRatio == null) {
+                236.dp to 176.dp
+            } else {
+                val maxW = 280f
+                val maxH = 360f
+                val minW = 148f
+                val minH = 118f
+                var w = maxW
+                var h = w / effectiveAspectRatio
+                if (h > maxH) {
+                    h = maxH
+                    w = h * effectiveAspectRatio
+                }
+                if (w < minW) {
+                    w = minW
+                    h = (w / effectiveAspectRatio).coerceAtMost(maxH)
+                }
+                if (h < minH) {
+                    h = minH
+                    w = (h * effectiveAspectRatio).coerceAtMost(maxW)
+                }
+                w.dp to h.dp
+            }
         }
 
         Row(
@@ -325,7 +347,7 @@ fun WhatsForkMessageBubble(
             modifier = Modifier
                 .widthIn(
                     min = when {
-                        isVisualMedia -> 176.dp
+                        isVisualMedia -> 140.dp
                         isDocOnly -> 160.dp
                         else -> 48.dp
                     },
@@ -428,13 +450,9 @@ fun WhatsForkMessageBubble(
                         // Aspect-ratio-aware edge-to-edge media canvas (portrait stays tall, landscape stays wide)
                         val visualBoxMod = when {
                             isSticker -> Modifier.size(160.dp)
-                            effectiveAspectRatio != null -> Modifier
-                                .width(visualTargetWidth)
-                                .aspectRatio(effectiveAspectRatio)
-                                .heightIn(min = 128.dp, max = 340.dp)
                             else -> Modifier
-                                .width(236.dp)
-                                .height(176.dp)
+                                .width(visualTargetWidth)
+                                .height(visualTargetHeight)
                         }
                         Box(
                             modifier = visualBoxMod
@@ -1067,9 +1085,23 @@ fun extractFirstUrl(raw: String): String? {
 private fun decodeImageAspectRatio(file: File): Float? = runCatching {
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.absolutePath, opts)
-    if (opts.outWidth > 0 && opts.outHeight > 0) {
-        opts.outWidth.toFloat() / opts.outHeight.toFloat()
-    } else null
+    var w = opts.outWidth
+    var h = opts.outHeight
+    if (w <= 0 || h <= 0) return@runCatching null
+    val orientation = runCatching {
+        ExifInterface(file.absolutePath).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL
+        )
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    val rotated = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+        orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+        orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+        orientation == ExifInterface.ORIENTATION_TRANSVERSE
+    if (rotated) {
+        val tmp = w; w = h; h = tmp
+    }
+    w.toFloat() / h.toFloat()
 }.getOrNull()
 
 private fun extractVideoThumbnailAndAspect(file: File): Pair<Bitmap, Float>? = runCatching {
@@ -1077,9 +1109,15 @@ private fun extractVideoThumbnailAndAspect(file: File): Pair<Bitmap, Float>? = r
     try {
         mmr.setDataSource(file.absolutePath)
         val bmp = mmr.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return@runCatching null
-        val ratio = if (bmp.width > 0 && bmp.height > 0) {
-            bmp.width.toFloat() / bmp.height.toFloat()
-        } else 16f / 9f
+        val metaW = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+        val metaH = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+        val rotation = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+        var w = if (metaW != null && metaW > 0) metaW else bmp.width
+        var h = if (metaH != null && metaH > 0) metaH else bmp.height
+        if (rotation == 90 || rotation == 270) {
+            val tmp = w; w = h; h = tmp
+        }
+        val ratio = if (w > 0 && h > 0) w.toFloat() / h.toFloat() else 16f / 9f
         bmp to ratio
     } finally {
         runCatching { mmr.release() }

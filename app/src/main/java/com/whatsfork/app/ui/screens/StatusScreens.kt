@@ -109,6 +109,7 @@ import com.whatsfork.app.util.FastTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
 import com.whatsfork.app.ui.theme.LocalExpressiveGradients
+import androidx.compose.runtime.key
 
 @Composable
 fun StatusRoot(
@@ -588,16 +589,28 @@ fun StatusViewerOverlay(
     isAuthorMuted: Boolean = false,
     onToggleMuteAuthor: ((Boolean) -> Unit)? = null,
     onDelete: ((String) -> Unit)? = null,
+    onMarkViewed: ((String) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val queue = remember(bundledStatuses, status.id) {
         bundledStatuses.ifEmpty { listOf(status) }
     }
-    var currentIndex by remember(queue, status.id) {
+    // Key ONLY on initial status.id so Room updates (e.g. marking a status viewed) never reset currentIndex!
+    var currentIndex by remember(status.id) {
         mutableIntStateOf(queue.indexOfFirst { it.id == status.id }.coerceAtLeast(0))
     }
-    val activeStatus = queue.getOrElse(currentIndex) { status }
+    val safeIndex = currentIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+    if (safeIndex != currentIndex) {
+        currentIndex = safeIndex
+    }
+    val activeStatus = queue.getOrElse(safeIndex) { status }
+
+    LaunchedEffect(activeStatus.id) {
+        if (!activeStatus.isViewed) {
+            onMarkViewed?.invoke(activeStatus.id)
+        }
+    }
 
     var progress by remember(activeStatus.id) { mutableFloatStateOf(0f) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -697,35 +710,48 @@ fun StatusViewerOverlay(
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                setVideoPath(mediaFile.absolutePath)
-                                setOnPreparedListener { mp ->
-                                    mp.isLooping = false
-                                    if (mp.duration > 0) {
-                                        videoDurationMs = mp.duration.toLong()
+                    key(activeStatus.id, mediaFile.absolutePath) {
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    tag = mediaFile.absolutePath
+                                    setVideoPath(mediaFile.absolutePath)
+                                    setOnPreparedListener { mp ->
+                                        mp.isLooping = false
+                                        if (mp.duration > 0) {
+                                            videoDurationMs = mp.duration.toLong()
+                                        }
+                                        if (!isPaused && !confirmDelete) {
+                                            start()
+                                        }
                                     }
-                                    start()
-                                }
-                                setOnCompletionListener {
-                                    if (currentIndex + 1 < queue.size) {
-                                        currentIndex += 1
-                                    } else {
-                                        onBack()
+                                    setOnCompletionListener {
+                                        if (currentIndex + 1 < queue.size) {
+                                            currentIndex += 1
+                                        } else {
+                                            onBack()
+                                        }
                                     }
                                 }
-                            }
-                        },
-                        update = { vv ->
-                            if (isPaused || confirmDelete) {
-                                if (vv.isPlaying) vv.pause()
-                            } else {
-                                if (!vv.isPlaying) runCatching { vv.start() }
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                            },
+                            update = { vv ->
+                                if (vv.tag != mediaFile.absolutePath) {
+                                    vv.tag = mediaFile.absolutePath
+                                    vv.stopPlayback()
+                                    vv.setVideoPath(mediaFile.absolutePath)
+                                }
+                                if (isPaused || confirmDelete) {
+                                    if (vv.isPlaying) vv.pause()
+                                } else {
+                                    if (!vv.isPlaying) runCatching { vv.start() }
+                                }
+                            },
+                            onRelease = { vv ->
+                                runCatching { vv.stopPlayback() }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
                 val cleanVidCaption = activeStatus.previewText
                     .removePrefix("Video · ")
@@ -759,12 +785,14 @@ fun StatusViewerOverlay(
                 }
             }
             mediaFile != null -> {
-                AsyncImage(
-                    model = mediaFile,
-                    contentDescription = "Status photo",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
+                key(activeStatus.id, mediaFile.absolutePath) {
+                    AsyncImage(
+                        model = mediaFile,
+                        contentDescription = "Status photo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 val cleanCaption = activeStatus.previewText
                     .removePrefix("Photo · ")
                     .removePrefix("Video · ")

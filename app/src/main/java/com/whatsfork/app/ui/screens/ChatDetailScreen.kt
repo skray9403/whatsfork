@@ -208,6 +208,10 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.SmallFloatingActionButton
 import com.whatsfork.app.ui.theme.LocalReducedMotion
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.compose.runtime.key
+import androidx.compose.ui.viewinterop.AndroidView
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -2139,41 +2143,82 @@ fun MediaViewerOverlay(
         enterAnim.animateTo(1f, animationSpec = GoogleMessagesMotion.enterSpec(300))
     }
 
+    val mediaFile = remember(mediaPath) { mediaPath?.let { File(it) } }
+    val isVideo = remember(mediaPath) {
+        val ext = mediaFile?.extension?.lowercase(Locale.US).orEmpty()
+        ext in setOf("mp4", "mkv", "3gp", "webm", "mov", "m4v")
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { showChrome = !showChrome },
-                    onDoubleTap = {
-                        if (zoomScale > 1.1f) {
-                            zoomScale = 1f
-                            panX = 0f
-                            panY = 0f
-                        } else {
-                            zoomScale = 2.4f
+            .then(
+                if (!isVideo) {
+                    Modifier
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onTap = { showChrome = !showChrome },
+                                onDoubleTap = {
+                                    if (zoomScale > 1.1f) {
+                                        zoomScale = 1f
+                                        panX = 0f
+                                        panY = 0f
+                                    } else {
+                                        zoomScale = 2.4f
+                                    }
+                                }
+                            )
                         }
-                    }
-                )
-            }
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
-                    zoomScale = nextScale
-                    if (nextScale > 1f) {
-                        panX += pan.x
-                        panY += pan.y
-                    } else {
-                        panX = 0f
-                        panY = 0f
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                                zoomScale = nextScale
+                                if (nextScale > 1f) {
+                                    panX += pan.x
+                                    panY += pan.y
+                                } else {
+                                    panX = 0f
+                                    panY = 0f
+                                }
+                            }
+                        }
+                } else {
+                    Modifier.pointerInput(Unit) {
+                        detectTapGestures(onTap = { showChrome = !showChrome })
                     }
                 }
-            }
+            )
     ) {
-        if (mediaPath != null) {
+        if (mediaFile != null && isVideo) {
+            key(mediaFile.absolutePath) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                val controller = MediaController(ctx)
+                                controller.setAnchorView(this)
+                                setMediaController(controller)
+                                setVideoPath(mediaFile.absolutePath)
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = false
+                                    start()
+                                }
+                            }
+                        },
+                        onRelease = { vv ->
+                            runCatching { vv.stopPlayback() }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        } else if (mediaFile != null) {
             AsyncImage(
-                model = File(mediaPath),
+                model = mediaFile,
                 contentDescription = label,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
