@@ -1103,6 +1103,7 @@ fun AppearanceSettingsScreen(
     onSelectTheme: (ThemeMode) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit = {},
     onToggleAmoledBlack: (Boolean) -> Unit = {},
+    onToggleExpressiveGradients: (Boolean) -> Unit = {},
     onToggleReducedMotion: (Boolean) -> Unit,
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -1169,6 +1170,13 @@ fun AppearanceSettingsScreen(
                             subtitle = "True #000000 dark canvas for OLED displays",
                             checked = prefs.amoledBlack,
                             onCheckedChange = onToggleAmoledBlack
+                        )
+                        SettingsDivider()
+                        SettingsSwitchRow(
+                            title = "Expressive Gradients",
+                            subtitle = "Tonal gradients on bubbles, status rings, dock & header",
+                            checked = prefs.expressiveGradients,
+                            onCheckedChange = onToggleExpressiveGradients
                         )
                     }
                 }

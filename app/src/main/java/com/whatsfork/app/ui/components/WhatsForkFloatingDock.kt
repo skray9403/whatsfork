@@ -54,6 +54,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.whatsfork.app.ui.theme.LocalExpressiveGradients
 
 enum class RootTab(val label: String) {
     CHATS("Chats"),
@@ -148,6 +153,8 @@ private fun DetachedDockTabPill(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val expressiveGradients = LocalExpressiveGradients.current
+    val haptic = LocalHapticFeedback.current
 
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.92f else 1f,
@@ -184,6 +191,30 @@ private fun DetachedDockTabPill(
             scaleY = scale
         }
     ) {
+        val usePillGradient = selected && expressiveGradients
+        val pillGradientBrush = if (usePillGradient) {
+            Brush.linearGradient(
+                colors = listOf(
+                    MaterialTheme.colorScheme.primaryContainer,
+                    lerp(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer, 0.38f)
+                )
+            )
+        } else {
+            null
+        }
+        val specularBorder = if (usePillGradient) {
+            BorderStroke(
+                width = 0.75.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = if (isDark) 0.24f else 0.16f),
+                        Color.Transparent
+                    )
+                )
+            )
+        } else {
+            null
+        }
         Surface(
             modifier = Modifier
                 .height(56.dp)
@@ -193,16 +224,23 @@ private fun DetachedDockTabPill(
                     this.selected = selected
                 },
             shape = CircleShape,
-            color = containerColor,
+            color = if (usePillGradient) Color.Transparent else containerColor,
+            border = specularBorder,
             shadowElevation = if (isDark) 2.dp else 1.dp
         ) {
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
+                    .then(if (pillGradientBrush != null) Modifier.background(pillGradientBrush) else Modifier)
                     .clickable(
                         interactionSource = interaction,
                         indication = null,
-                        onClick = onClick
+                        onClick = {
+                            if (!selected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onClick()
+                        }
                     )
                     .padding(horizontal = hPad.coerceAtLeast(0.dp)),
                 contentAlignment = Alignment.Center

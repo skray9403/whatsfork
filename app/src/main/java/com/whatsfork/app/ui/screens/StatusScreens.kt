@@ -108,6 +108,7 @@ import java.io.File
 import com.whatsfork.app.util.FastTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
+import com.whatsfork.app.ui.theme.LocalExpressiveGradients
 
 @Composable
 fun StatusRoot(
@@ -277,20 +278,41 @@ fun StatusRoot(
                                         modifier = Modifier.size(48.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
+                                        val expressiveGradients = LocalExpressiveGradients.current
+                                        val ringPrimary = MaterialTheme.colorScheme.primary
+                                        val ringTertiary = MaterialTheme.colorScheme.tertiary
+                                        val ringSecondary = MaterialTheme.colorScheme.secondary
                                         Canvas(modifier = Modifier.fillMaxSize()) {
                                             val count = group.size.coerceAtMost(24)
                                             val strokePx = 2.4.dp.toPx()
                                             val gapDeg = if (count > 1) 8f else 0f
                                             val sweep = (360f - count * gapDeg) / count
+                                            val unviewedBrush = if (expressiveGradients) {
+                                                Brush.sweepGradient(
+                                                    colors = listOf(ringPrimary, ringTertiary, ringSecondary, ringPrimary)
+                                                )
+                                            } else {
+                                                null
+                                            }
                                             group.take(count).forEachIndexed { segIdx, st ->
                                                 val startAngle = -90f + segIdx * (sweep + gapDeg) + gapDeg / 2f
-                                                drawArc(
-                                                    color = if (st.isViewed) viewedColor else unviewedColor,
-                                                    startAngle = startAngle,
-                                                    sweepAngle = sweep,
-                                                    useCenter = false,
-                                                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                                                )
+                                                if (!st.isViewed && unviewedBrush != null) {
+                                                    drawArc(
+                                                        brush = unviewedBrush,
+                                                        startAngle = startAngle,
+                                                        sweepAngle = sweep,
+                                                        useCenter = false,
+                                                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                                    )
+                                                } else {
+                                                    drawArc(
+                                                        color = if (st.isViewed) viewedColor else unviewedColor,
+                                                        startAngle = startAngle,
+                                                        sweepAngle = sweep,
+                                                        useCenter = false,
+                                                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                                    )
+                                                }
                                             }
                                         }
                                         Surface(

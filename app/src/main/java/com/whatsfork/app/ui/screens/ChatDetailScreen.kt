@@ -199,6 +199,14 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.SmallFloatingActionButton
+import com.whatsfork.app.ui.theme.LocalReducedMotion
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -252,6 +260,10 @@ fun ChatDetailScreen(
     var forwardingMsgs by remember { mutableStateOf<List<MessageEntity>>(emptyList()) }
     var isRecordingLocked by remember { mutableStateOf(false) }
     var recordingAmplitudes by remember { mutableStateOf<List<Float>>(emptyList()) }
+    val messageListState = rememberLazyListState()
+    val showScrollToBottom by remember {
+        derivedStateOf { messageListState.firstVisibleItemIndex > 2 }
+    }
     BackHandler(enabled = multiSelectedMsgIds.isNotEmpty()) {
         multiSelectedMsgIds = emptySet()
     }
@@ -626,10 +638,18 @@ fun ChatDetailScreen(
                         val trayExtra = if (activeInlineTray != 0) trackedTrayHeightDp + 10.dp else 0.dp
                         val composerExtraBottom = (if (replyingToMsg != null || editingMsg != null) 146.dp else 94.dp) + trayExtra
                         LazyColumn(
+                            state = messageListState,
                             modifier = Modifier.fillMaxSize(),
                             reverseLayout = true,
                             contentPadding = PaddingValues(top = 12.dp, bottom = navBarBottom + composerExtraBottom)
                         ) {
+                            if (!typingState.isNullOrBlank()) {
+                                item(key = "incoming_typing_bubble") {
+                                    IncomingTypingBubble(
+                                        isRecording = typingState.contains("record", ignoreCase = true)
+                                    )
+                                }
+                            }
                             itemsIndexed(
                                 items = newestFirst,
                                 key = { _, m -> m.clientMsgId },
@@ -871,6 +891,11 @@ fun ChatDetailScreen(
                                                 isStarred = (msg.serverMsgId ?: msg.clientMsgId) in starredMessageIds,
                                                 isMultiSelected = msg.clientMsgId in multiSelectedMsgIds,
                                                 linkPreviewsEnabled = linkPreviewsEnabled,
+                                                onDoubleTapReact = if (multiSelectedMsgIds.isEmpty() && !msg.isUndecryptable) {
+                                                    { onReactMessage(msg.clientMsgId, "❤️") }
+                                                } else {
+                                                    null
+                                                },
                                                 onBubbleTapOrLongPress = {
                                                     if (multiSelectedMsgIds.isNotEmpty()) {
                                                         multiSelectedMsgIds = if (msg.clientMsgId in multiSelectedMsgIds) {
@@ -906,6 +931,31 @@ fun ChatDetailScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // Spring-animated scroll-to-bottom floating pill
+                    val scrollPillBottom = (if (replyingToMsg != null || editingMsg != null) 142.dp else 92.dp) +
+                        (if (activeInlineTray != 0) trackedTrayHeightDp + 10.dp else 0.dp)
+                    AnimatedVisibility(
+                        visible = showScrollToBottom && messages.isNotEmpty(),
+                        enter = scaleIn(animationSpec = GoogleMessagesMotion.snappySpring()) + fadeIn(),
+                        exit = scaleOut(animationSpec = GoogleMessagesMotion.snappySpring()) + fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .navigationBarsPadding()
+                            .padding(end = 16.dp, bottom = scrollPillBottom)
+                    ) {
+                        SmallFloatingActionButton(
+                            onClick = { sharedRevealScope.launch { messageListState.animateScrollToItem(0) } },
+                            shape = CircleShape,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Scroll to latest messages"
+                            )
                         }
                     }
 
@@ -3189,6 +3239,78 @@ private fun InlineEmojiTray(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun IncomingTypingBubble(
+    isRecording: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val transition = rememberInfiniteTransition(label = "typing_dots")
+    val dotOffsets = List(3) { idx ->
+        if (reducedMotion) {
+            null
+        } else {
+            transition.animateFloat(
+                initialValue = 0f,
+                targetValue = -4.5f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 460, delayMillis = idx * 140),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "typing_dot_$idx"
+            )
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 56.dp, top = 4.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.Start
+    ) {
+        Surface(
+            shape = RoundedCornerShape(
+                topStart = 20.dp,
+                topEnd = 20.dp,
+                bottomEnd = 20.dp,
+                bottomStart = 6.dp
+            ),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isRecording) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "Recording audio",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(2.dp))
+                }
+                dotOffsets.forEachIndexed { idx, anim ->
+                    val dy = anim?.value ?: 0f
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .graphicsLayer { translationY = dy.dp.toPx() }
+                            .clip(CircleShape)
+                            .background(
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                    alpha = if (reducedMotion) 0.55f + idx * 0.15f else 0.75f
+                                )
+                            )
+                    )
                 }
             }
         }

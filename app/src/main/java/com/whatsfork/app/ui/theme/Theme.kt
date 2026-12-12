@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.whatsfork.app.data.preferences.ThemeMode
 
 val LocalReducedMotion = staticCompositionLocalOf { false }
+val LocalExpressiveGradients = staticCompositionLocalOf { true }
 
 @Composable
 private fun animateThemeColor(target: Color, reducedMotion: Boolean): Color {
@@ -73,6 +74,7 @@ fun WhatsForkTheme(
     themeMode: ThemeMode = ThemeMode.DYNAMIC,
     dynamicColor: Boolean = true,
     amoledBlack: Boolean = false,
+    expressiveGradients: Boolean = true,
     reducedMotionOverride: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -124,7 +126,8 @@ fun WhatsForkTheme(
 
     CompositionLocalProvider(
         LocalWhatsForkSemantics provides semantics,
-        LocalReducedMotion provides reducedMotion
+        LocalReducedMotion provides reducedMotion,
+        LocalExpressiveGradients provides expressiveGradients
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

@@ -79,6 +79,7 @@ data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.DYNAMIC,
     val dynamicColor: Boolean = true,
     val amoledBlack: Boolean = false,
+    val expressiveGradients: Boolean = true,
     val reducedMotion: Boolean = false,
     // Chats settings
     val enterIsSend: Boolean = false,
@@ -141,6 +142,7 @@ class UserPrefsRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
+        val EXPRESSIVE_GRADIENTS = booleanPreferencesKey("expressive_gradients")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val ENTER_IS_SEND = booleanPreferencesKey("enter_is_send")
         val MEDIA_VISIBILITY_DEFAULT = booleanPreferencesKey("media_visibility_default")
@@ -184,6 +186,7 @@ class UserPrefsRepository(private val context: Context) {
             },
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
             amoledBlack = prefs[Keys.AMOLED_BLACK] ?: false,
+            expressiveGradients = prefs[Keys.EXPRESSIVE_GRADIENTS] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             enterIsSend = prefs[Keys.ENTER_IS_SEND] ?: false,
             mediaVisibilityDefault = prefs[Keys.MEDIA_VISIBILITY_DEFAULT] ?: false,
@@ -243,6 +246,10 @@ class UserPrefsRepository(private val context: Context) {
 
     suspend fun setAmoledBlack(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AMOLED_BLACK] = enabled }
+    }
+
+    suspend fun setExpressiveGradients(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.EXPRESSIVE_GRADIENTS] = enabled }
     }
 
     suspend fun setReducedMotion(enabled: Boolean) {

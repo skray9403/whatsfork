@@ -91,6 +91,9 @@ import com.whatsfork.app.ui.theme.WhatsForkRadii
 import java.io.File
 import com.whatsfork.app.util.FastTimeFormatter
 import java.util.Locale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
+import com.whatsfork.app.ui.theme.LocalExpressiveGradients
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -115,6 +118,7 @@ fun WhatsForkMessageBubble(
     isStarred: Boolean = false,
     isMultiSelected: Boolean = false,
     linkPreviewsEnabled: Boolean = true,
+    onDoubleTapReact: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val semantics = LocalWhatsForkSemantics.current
@@ -345,17 +349,42 @@ fun WhatsForkMessageBubble(
                     onLongClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onBubbleTapOrLongPress()
+                    },
+                    onDoubleClick = onDoubleTapReact?.let { react ->
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            react()
+                        }
                     }
                 ),
             shape = bubbleShape,
-            color = effectiveContainerColor,
+            color = if (LocalExpressiveGradients.current && message.fromMe && !message.isUndecryptable && !isVisualMedia && !isSticker) {
+                Color.Transparent
+            } else {
+                effectiveContainerColor
+            },
             contentColor = effectiveContentColor
         ) {
+            val useExpressiveGradient = LocalExpressiveGradients.current &&
+                message.fromMe && !message.isUndecryptable && !isVisualMedia && !isSticker
+            val bubbleGradientBrush = if (useExpressiveGradient) {
+                val start = effectiveContainerColor
+                val end = if (useRichPrimary) {
+                    lerp(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary, 0.28f)
+                } else {
+                    lerp(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer, 0.35f)
+                }
+                Brush.linearGradient(colors = listOf(start, end))
+            } else {
+                null
+            }
             Column(
-                modifier = Modifier.padding(
-                    horizontal = if (isVisualMedia || isDocOnly) 0.dp else 16.dp,
-                    vertical = if (isVisualMedia || isDocOnly) 0.dp else 10.dp
-                )
+                modifier = Modifier
+                    .then(if (bubbleGradientBrush != null) Modifier.background(bubbleGradientBrush) else Modifier)
+                    .padding(
+                        horizontal = if (isVisualMedia || isDocOnly) 0.dp else 16.dp,
+                        vertical = if (isVisualMedia || isDocOnly) 0.dp else 10.dp
+                    )
             ) {
                 if (message.replyToMsgId != null) {
                     Surface(
@@ -749,8 +778,14 @@ fun WhatsForkMessageBubble(
                                 horizontal = if (isVisualMedia) 14.dp else 0.dp,
                                 vertical = if (isVisualMedia) 9.dp else 0.dp
                             )
-                            .pointerInput(formattedBody, message.clientMsgId) {
+                            .pointerInput(formattedBody, message.clientMsgId, onDoubleTapReact) {
                                 detectTapGestures(
+                                    onDoubleTap = onDoubleTapReact?.let { react ->
+                                        {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            react()
+                                        }
+                                    },
                                     onTap = { pos ->
                                         val offset = textLayoutResult?.getOffsetForPosition(pos)
                                         val url = offset?.let { off ->

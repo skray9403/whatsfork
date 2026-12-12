@@ -146,6 +146,8 @@ import java.io.File
 import com.whatsfork.app.util.FastTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.Brush
+import com.whatsfork.app.ui.theme.LocalExpressiveGradients
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -206,11 +208,31 @@ fun ChatsRoot(
     }
     val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
 
+    val expressiveGradients = LocalExpressiveGradients.current
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
+        if (expressiveGradients) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(150.dp)
+                    .align(Alignment.TopStart)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.06f),
+                                Color.Transparent
+                            ),
+                            center = Offset(140f, 80f),
+                            radius = 520f
+                        )
+                    )
+            )
+        }
         Column(modifier = Modifier.fillMaxSize()) {
             // Contextual selection bar OR clean Google Messages-style top bar on `surfaceContainer`
             Row(
