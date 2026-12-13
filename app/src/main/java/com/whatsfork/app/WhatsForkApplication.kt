@@ -6,6 +6,7 @@ import com.whatsfork.app.bridge.WaBridge
 import com.whatsfork.app.data.db.WhatsForkDatabase
 import com.whatsfork.app.data.preferences.UserPrefsRepository
 import com.whatsfork.app.data.repository.SyncRepository
+import com.whatsfork.app.service.WhatsForkForegroundService
 
 class WhatsForkApplication : Application() {
     lateinit var database: WhatsForkDatabase
@@ -28,5 +29,6 @@ class WhatsForkApplication : Application() {
             bridge = bridge,
             prefs = prefsRepository
         )
+        WhatsForkForegroundService.scheduleWatchdog(this)
     }
 }

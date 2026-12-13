@@ -48,6 +48,10 @@
             android:name=".service.DirectReplyReceiver"
             android:enabled="true"
             android:exported="false" />
+        <receiver
+            android:name=".service.MarkReadReceiver"
+            android:enabled="true"
+            android:exported="false" />
 
         <receiver
             android:name=".service.BootReceiver"

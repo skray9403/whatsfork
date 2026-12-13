@@ -131,6 +131,34 @@ class SyncRepository(
     private val mediaDownloadSemaphore = Semaphore(3)
     private val outboxMutex = Mutex()
     private val outboxRetryCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val draftPrefs by lazy {
+        context.getSharedPreferences("whatsfork_chat_drafts", Context.MODE_PRIVATE)
+    }
+    private val _activeChatJid = MutableStateFlow<String?>(null)
+    private val _chatDrafts = MutableStateFlow<Map<String, String>>(emptyMap())
+    val chatDrafts: StateFlow<Map<String, String>> = _chatDrafts.asStateFlow()
+
+    fun setActiveChat(chatJid: String?) {
+        _activeChatJid.value = chatJid
+        if (!chatJid.isNullOrBlank()) {
+            WhatsForkForegroundService.cancelChatNotification(context, chatJid)
+        }
+    }
+
+    fun getDraft(chatJid: String): String = _chatDrafts.value[chatJid].orEmpty()
+
+    fun saveDraft(chatJid: String, text: String) {
+        val cleaned = text.trimEnd()
+        val prev = _chatDrafts.value[chatJid].orEmpty()
+        if (cleaned == prev) return
+        if (cleaned.isBlank()) {
+            _chatDrafts.value = _chatDrafts.value - chatJid
+            draftPrefs.edit().remove(chatJid).apply()
+        } else {
+            _chatDrafts.value = _chatDrafts.value + (chatJid to cleaned)
+            draftPrefs.edit().putString(chatJid, cleaned).apply()
+        }
+    }
     private val attemptedAvatars = ConcurrentHashMap.newKeySet<String>()
     private val receiptTimestamps = ConcurrentHashMap<String, ReceiptTimestamps>()
     private val lastHistoryFetchByChat = ConcurrentHashMap<String, Long>()
@@ -146,6 +174,12 @@ class SyncRepository(
     val statuses: Flow<List<StatusEntity>> = db.statusDao().observeStatuses()
 
     init {
+        runCatching {
+            val loaded = draftPrefs.all.mapNotNull { (k, v) ->
+                (v as? String)?.takeIf { it.isNotBlank() }?.let { k to it }
+            }.toMap()
+            if (loaded.isNotEmpty()) _chatDrafts.value = loaded
+        }
         hydrateCachedAvatar("me")
         scope.launch {
             bridge.events.collect { event ->
@@ -2241,15 +2275,29 @@ class SyncRepository(
                     )
                     nextChat
                 }
-                if (!event.fromMe && !updatedChat.isMuted) {
+                if (!event.fromMe && !updatedChat.isMuted && _activeChatJid.value != event.chatJid) {
                     val lockMode = prefs.preferences.firstOrNull()?.lockScreenContentMode
                         ?: LockScreenContentMode.FULL
+                    val unreadWindow = updatedChat.unreadCount.coerceIn(1, 5)
+                    val recentLines = db.messageDao().getMessagesForChatOnce(event.chatJid)
+                        .asSequence()
+                        .filter { !it.fromMe }
+                        .take(unreadWindow)
+                        .map { m ->
+                            val line = m.body.ifBlank {
+                                m.mediaLabel?.takeIf { it.isNotBlank() } ?: "New message"
+                            }
+                            line to m.timestampMs
+                        }
+                        .toList()
+                        .reversed()
                     WhatsForkForegroundService.postMessageNotification(
                         context = context,
                         chatJid = event.chatJid,
                         senderName = updatedChat.displayName,
-                        messageBody = event.text,
-                        lockMode = lockMode
+                        messageBody = resolvedPreview.ifBlank { "New message" },
+                        lockMode = lockMode,
+                        recentMessages = recentLines
                     )
                 }
             }

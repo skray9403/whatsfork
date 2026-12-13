@@ -110,6 +110,8 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import com.whatsfork.app.ui.theme.LocalExpressiveGradients
 import androidx.compose.runtime.key
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.graphics.graphicsLayer
 
 @Composable
 fun StatusRoot(
@@ -659,10 +661,28 @@ fun StatusViewerOverlay(
     val fgColor = if (isImmersiveDark) Color.White else MaterialTheme.colorScheme.onSurface
     val subFgColor = if (isImmersiveDark) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
 
+    var dismissDragY by remember { mutableFloatStateOf(0f) }
+    val dismissAlpha = (1f - (dismissDragY / 600f).coerceIn(0f, 0.75f))
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(bgColor)
+            .background(bgColor.copy(alpha = dismissAlpha))
+            .graphicsLayer { translationY = dismissDragY }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        if (dismissDragY > 220f) {
+                            onBack()
+                        } else {
+                            dismissDragY = 0f
+                        }
+                    },
+                    onDragCancel = { dismissDragY = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        dismissDragY = (dismissDragY + dragAmount).coerceAtLeast(0f)
+                    }
+                )
+            }
             .pointerInput(activeStatus.id, currentIndex, queue.size) {
                 detectTapGestures(
                     onPress = {

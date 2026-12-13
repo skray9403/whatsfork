@@ -168,6 +168,7 @@ fun ChatsRoot(
     prefs: UserPreferences = UserPreferences(),
     contacts: List<WaContact> = emptyList(),
     avatarPaths: Map<String, String> = emptyMap(),
+    chatDrafts: Map<String, String> = emptyMap(),
     onRequestAvatar: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -861,6 +862,7 @@ fun ChatsRoot(
                                 ),
                                 chat = chat,
                                 avatarPath = avatarPaths[chat.jid],
+                                draftText = chatDrafts[chat.jid],
                                 onRequestAvatar = { onRequestAvatar(chat.jid) },
                                 isSelected = isSelected,
                                 onClick = {
@@ -1068,6 +1070,7 @@ fun ChatRow(
     chat: ChatEntity,
     onClick: () -> Unit,
     avatarPath: String? = null,
+    draftText: String? = null,
     onRequestAvatar: (() -> Unit)? = null,
     isSelected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
@@ -1219,24 +1222,41 @@ fun ChatRow(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (previewInfo.first != null) {
-                    Icon(
-                        imageVector = previewInfo.first!!,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = if (isUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                if (!draftText.isNullOrBlank()) {
+                    Text(
+                        text = "Draft: ",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = draftText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    if (previewInfo.first != null) {
+                        Icon(
+                            imageVector = previewInfo.first!!,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = if (isUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.width(5.dp))
+                    }
+                    Text(
+                        text = previewInfo.second,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                Text(
-                    text = previewInfo.second,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
                 Spacer(Modifier.width(12.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

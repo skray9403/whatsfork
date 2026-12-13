@@ -102,6 +102,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import androidx.compose.runtime.DisposableEffect
 
 sealed interface AppRoute {
     data object Chats : AppRoute
@@ -112,7 +113,7 @@ sealed interface AppRoute {
     data class ChatMediaDocsLinks(val chatJid: String) : AppRoute
     data class ChatTheme(val chatJid: String?) : AppRoute
     data class DisappearingMessages(val chatJid: String) : AppRoute
-    data class MediaViewer(val path: String?, val label: String) : AppRoute
+    data class MediaViewer(val path: String?, val label: String, val chatJid: String? = null) : AppRoute
     data object Search : AppRoute
     data object ContactPicker : AppRoute
     data object Archived : AppRoute
@@ -135,6 +136,7 @@ fun WhatsForkApp(
     val connectionState by app.syncRepository.connectionState.collectAsState()
     val contacts by app.syncRepository.contacts.collectAsState()
     val avatarPaths by app.syncRepository.avatarPaths.collectAsState()
+    val chatDrafts by app.syncRepository.chatDrafts.collectAsState()
 
     var unlockedThisSession by remember { mutableStateOf(false) }
     var pairingCode by remember { mutableStateOf<String?>(null) }
@@ -211,7 +213,7 @@ fun WhatsForkApp(
                     extLower in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "bmp", "mp4", "mkv", "3gp", "webm", "mov", "m4v")
                 when {
                     isInAppVisual -> {
-                        backStack.add(AppRoute.MediaViewer(file.absolutePath, m.mediaLabel ?: m.fileName ?: "Media"))
+                        backStack.add(AppRoute.MediaViewer(file.absolutePath, m.mediaLabel ?: m.fileName ?: "Media", chatJid = m.chatJid))
                     }
                     m.mediaType == "voice" || m.mediaType == "audio" -> {
                         Toast.makeText(context, "Voice note downloaded — tap to play", Toast.LENGTH_SHORT).show()
@@ -515,6 +517,7 @@ fun WhatsForkApp(
                                                 prefs = prefs,
                                                 contacts = contacts,
                                                 avatarPaths = avatarPaths,
+                                                chatDrafts = chatDrafts,
                                                 onRequestAvatar = { jid -> app.syncRepository.ensureAvatarLoaded(jid, preview = true) }
                                             )
                                         }
@@ -721,6 +724,10 @@ fun WhatsForkApp(
                                 val msgs by app.syncRepository.observeMessages(route.chatJid).collectAsState(initial = emptyList())
                                 val typingByChat by app.syncRepository.typingByChat.collectAsState()
                                 val presenceByChat by app.syncRepository.presenceByChat.collectAsState()
+                                DisposableEffect(route.chatJid) {
+                                    app.syncRepository.setActiveChat(route.chatJid)
+                                    onDispose { app.syncRepository.setActiveChat(null) }
+                                }
                                 LaunchedEffect(route.chatJid) {
                                     app.syncRepository.subscribePresence(route.chatJid)
                                 }
@@ -730,9 +737,13 @@ fun WhatsForkApp(
                                         groupParts = app.syncRepository.fetchGroupInfo(route.chatJid)?.participants.orEmpty()
                                     }
                                 }
+                                val initialUnread = remember(route.chatJid) { chat?.unreadCount ?: 0 }
                                 ChatDetailScreen(
                                     chat = chat,
                                     messages = msgs,
+                                    initialDraft = app.syncRepository.getDraft(route.chatJid),
+                                    onDraftChanged = { app.syncRepository.saveDraft(route.chatJid, it) },
+                                    initialUnreadCount = initialUnread,
                                     avatarPath = avatarPaths[route.chatJid],
                                     onRequestAvatar = { app.syncRepository.ensureAvatarLoaded(route.chatJid, preview = true) },
                                     avatarPaths = avatarPaths,
@@ -1037,24 +1048,70 @@ fun WhatsForkApp(
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
                             }
-                            is AppRoute.MediaViewer -> MediaViewerOverlay(
-                                mediaPath = route.path,
-                                label = route.label,
-                                onSaveToGallery = { path ->
-                                    val file = File(path)
-                                    val ext = file.extension.lowercase()
-                                    val isVid = ext in setOf("mp4", "mkv", "3gp", "webm", "mov", "m4v")
-                                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-                                        ?: if (isVid) "video/mp4" else "image/jpeg"
-                                    runCatching {
-                                        app.syncRepository.saveMediaToDeviceGallery(file, mime)
-                                        Toast.makeText(context, "Saved to Gallery", Toast.LENGTH_SHORT).show()
-                                    }.onFailure {
-                                        Toast.makeText(context, "Couldn't save media", Toast.LENGTH_SHORT).show()
+                            is AppRoute.MediaViewer -> {
+                                val galleryMsgs by remember(route.chatJid) {
+                                    if (!route.chatJid.isNullOrBlank()) {
+                                        app.syncRepository.observeMessages(route.chatJid)
+                                    } else {
+                                        kotlinx.coroutines.flow.flowOf(emptyList())
                                     }
-                                },
-                                onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
-                            )
+                                }.collectAsState(initial = emptyList())
+                                val galleryItems = remember(galleryMsgs, route.path, route.label) {
+                                    val visual = galleryMsgs
+                                        .sortedBy { it.timestampMs }
+                                        .mapNotNull { m ->
+                                            val p = m.mediaPath?.takeIf { it.isNotBlank() && File(it).exists() } ?: return@mapNotNull null
+                                            val ext = File(p).extension.lowercase()
+                                            val isVis = m.mediaType in setOf("image", "sticker", "video") ||
+                                                ext in setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "bmp", "mp4", "mkv", "3gp", "webm", "mov", "m4v")
+                                            if (isVis) p to (m.mediaLabel ?: m.fileName ?: "Media") else null
+                                        }
+                                    if (visual.any { it.first == route.path }) visual
+                                    else if (!route.path.isNullOrBlank()) listOf(route.path to route.label)
+                                    else emptyList()
+                                }
+                                MediaViewerOverlay(
+                                    mediaPath = route.path,
+                                    label = route.label,
+                                    galleryItems = galleryItems,
+                                    onSaveToGallery = { path ->
+                                        val file = File(path)
+                                        val ext = file.extension.lowercase()
+                                        val isVid = ext in setOf("mp4", "mkv", "3gp", "webm", "mov", "m4v")
+                                        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                                            ?: if (isVid) "video/mp4" else "image/jpeg"
+                                        runCatching {
+                                            app.syncRepository.saveMediaToDeviceGallery(file, mime)
+                                            Toast.makeText(context, "Saved to Gallery", Toast.LENGTH_SHORT).show()
+                                        }.onFailure {
+                                            Toast.makeText(context, "Couldn't save media", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onShareMedia = { path ->
+                                        runCatching {
+                                            val file = File(path)
+                                            val ext = file.extension.lowercase()
+                                            val isVid = ext in setOf("mp4", "mkv", "3gp", "webm", "mov", "m4v")
+                                            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                                                ?: if (isVid) "video/mp4" else "image/jpeg"
+                                            val uri = FileProvider.getUriForFile(
+                                                context,
+                                                "${context.packageName}.fileprovider",
+                                                file
+                                            )
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = mime
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            context.startActivity(Intent.createChooser(shareIntent, "Share media"))
+                                        }.onFailure {
+                                            Toast.makeText(context, "Couldn't share media", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                )
+                            }
                             AppRoute.Search -> {
                                 var searchQuery by remember { mutableStateOf("") }
                                 val results by app.syncRepository.searchChats(searchQuery).collectAsState(initial = chats)

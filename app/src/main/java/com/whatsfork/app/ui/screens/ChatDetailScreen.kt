@@ -212,6 +212,11 @@ import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.runtime.key
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Share
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -252,12 +257,27 @@ fun ChatDetailScreen(
     typingState: String? = null,
     presence: PresenceInfo? = null,
     showBackPill: Boolean = true,
+    initialDraft: String = "",
+    onDraftChanged: (String) -> Unit = {},
+    initialUnreadCount: Int = 0,
     composerPillModifier: Modifier = Modifier,
     composerFabModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
     LaunchedEffect(chat?.jid) { onRequestAvatar() }
-    var draftText by remember { mutableStateOf("") }
+    var draftText by remember(chat?.jid) { mutableStateOf(initialDraft) }
+    LaunchedEffect(chat?.jid, draftText) {
+        onDraftChanged(draftText)
+    }
+    val unreadDividerCount = remember(chat?.jid) { initialUnreadCount }
+    var isInChatSearchOpen by remember { mutableStateOf(false) }
+    var inChatSearchQuery by remember { mutableStateOf("") }
+    var activeSearchMatchPos by remember { mutableIntStateOf(0) }
+    BackHandler(enabled = isInChatSearchOpen) {
+        isInChatSearchOpen = false
+        inChatSearchQuery = ""
+        activeSearchMatchPos = 0
+    }
     var replyingToMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var editingMsg by remember { mutableStateOf<MessageEntity?>(null) }
     var selectedContextMsg by remember { mutableStateOf<MessageEntity?>(null) }
@@ -505,6 +525,20 @@ fun ChatDetailScreen(
                             DropdownMenuItem(
                                 leadingIcon = {
                                     Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                text = { Text("Search") },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    isInChatSearchOpen = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
                                         imageVector = Icons.Rounded.Person,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -639,6 +673,23 @@ fun ChatDetailScreen(
                         val latestOutgoingIdx = remember(newestFirst) {
                             newestFirst.indexOfFirst { it.fromMe && !it.isUnsupportedCall }
                         }
+                        val searchMatches = remember(newestFirst, inChatSearchQuery) {
+                            val q = inChatSearchQuery.trim()
+                            if (q.isEmpty()) emptyList()
+                            else newestFirst.mapIndexedNotNull { idx, m ->
+                                if (!m.isDeleted && m.body.contains(q, ignoreCase = true)) idx else null
+                            }
+                        }
+                        val activeMatchIndex = searchMatches.getOrNull(
+                            activeSearchMatchPos.coerceIn(0, (searchMatches.size - 1).coerceAtLeast(0))
+                        )
+                        LaunchedEffect(inChatSearchQuery, searchMatches.size) {
+                            activeSearchMatchPos = 0
+                            searchMatches.firstOrNull()?.let { targetIdx ->
+                                val offset = if (!typingState.isNullOrBlank()) 1 else 0
+                                messageListState.animateScrollToItem(targetIdx + offset)
+                            }
+                        }
                         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         val trayExtra = if (activeInlineTray != 0) trackedTrayHeightDp + 10.dp else 0.dp
                         val composerExtraBottom = (if (replyingToMsg != null || editingMsg != null) 146.dp else 94.dp) + trayExtra
@@ -703,8 +754,36 @@ fun ChatDetailScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .then(
+                                            if (activeMatchIndex == index) {
+                                                Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                         .animateItem(placementSpec = GoogleMessagesMotion.snappySpring())
                                 ) {
+                                    if (unreadDividerCount > 0 && index == unreadDividerCount - 1) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = if (unreadDividerCount == 1) "1 unread message" else "$unreadDividerCount unread messages",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     if (showDateHeader) {
                                         Box(
                                             modifier = Modifier
@@ -934,6 +1013,112 @@ fun ChatDetailScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // In-chat search bar overlay
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isInChatSearchOpen,
+                        enter = fadeIn() + scaleIn(initialScale = 0.96f),
+                        exit = fadeOut() + scaleOut(targetScale = 0.96f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        val newestFirstForSearch = remember(messages) { messages.sortedByDescending { it.timestampMs } }
+                        val matchIndices = remember(newestFirstForSearch, inChatSearchQuery) {
+                            val q = inChatSearchQuery.trim()
+                            if (q.isEmpty()) emptyList()
+                            else newestFirstForSearch.mapIndexedNotNull { idx, m ->
+                                if (!m.isDeleted && m.body.contains(q, ignoreCase = true)) idx else null
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shadowElevation = 3.dp
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (inChatSearchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search in chat…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = inChatSearchQuery,
+                                        onValueChange = { inChatSearchQuery = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                if (inChatSearchQuery.isNotBlank()) {
+                                    Text(
+                                        text = if (matchIndices.isEmpty()) "0/0" else "${activeSearchMatchPos + 1}/${matchIndices.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            if (matchIndices.isNotEmpty()) {
+                                                val next = (activeSearchMatchPos + 1) % matchIndices.size
+                                                activeSearchMatchPos = next
+                                                val offset = if (!typingState.isNullOrBlank()) 1 else 0
+                                                sharedRevealScope.launch {
+                                                    messageListState.animateScrollToItem(matchIndices[next] + offset)
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Older match", modifier = Modifier.size(20.dp))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (matchIndices.isNotEmpty()) {
+                                                val prev = if (activeSearchMatchPos <= 0) matchIndices.lastIndex else activeSearchMatchPos - 1
+                                                activeSearchMatchPos = prev
+                                                val offset = if (!typingState.isNullOrBlank()) 1 else 0
+                                                sharedRevealScope.launch {
+                                                    messageListState.animateScrollToItem(matchIndices[prev] + offset)
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Newer match", modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        isInChatSearchOpen = false
+                                        inChatSearchQuery = ""
+                                        activeSearchMatchPos = 0
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Close search", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -2129,109 +2314,166 @@ private fun MessageInfoRow(
 fun MediaViewerOverlay(
     mediaPath: String?,
     label: String,
+    galleryItems: List<Pair<String, String>> = emptyList(),
     onSaveToGallery: ((String) -> Unit)? = null,
+    onShareMedia: ((String) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val pages = remember(galleryItems, mediaPath, label) {
+        when {
+            galleryItems.isNotEmpty() -> galleryItems
+            !mediaPath.isNullOrBlank() -> listOf(mediaPath to label)
+            else -> emptyList()
+        }
+    }
+    val initialPage = remember(pages, mediaPath) {
+        if (mediaPath == null) 0 else pages.indexOfFirst { it.first == mediaPath }.coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { pages.size.coerceAtLeast(1) })
     var showChrome by remember { mutableStateOf(true) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
+    var dismissDragY by remember { mutableFloatStateOf(0f) }
     val enterAnim = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
         enterAnim.animateTo(1f, animationSpec = GoogleMessagesMotion.enterSpec(300))
     }
-
-    val mediaFile = remember(mediaPath) { mediaPath?.let { File(it) } }
-    val isVideo = remember(mediaPath) {
-        val ext = mediaFile?.extension?.lowercase(Locale.US).orEmpty()
-        ext in setOf("mp4", "mkv", "3gp", "webm", "mov", "m4v")
+    LaunchedEffect(pagerState.currentPage) {
+        zoomScale = 1f
+        panX = 0f
+        panY = 0f
     }
+
+    val currentItem = pages.getOrNull(pagerState.currentPage)
+    val activePath = currentItem?.first ?: mediaPath
+    val activeLabel = currentItem?.second ?: label
+    val backdropAlpha = (1f - (dismissDragY / 600f).coerceIn(0f, 0.78f))
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black)
-            .then(
-                if (!isVideo) {
-                    Modifier
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onTap = { showChrome = !showChrome },
-                                onDoubleTap = {
-                                    if (zoomScale > 1.1f) {
-                                        zoomScale = 1f
-                                        panX = 0f
-                                        panY = 0f
-                                    } else {
-                                        zoomScale = 2.4f
-                                    }
-                                }
-                            )
-                        }
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
-                                zoomScale = nextScale
-                                if (nextScale > 1f) {
-                                    panX += pan.x
-                                    panY += pan.y
-                                } else {
-                                    panX = 0f
-                                    panY = 0f
-                                }
-                            }
-                        }
-                } else {
-                    Modifier.pointerInput(Unit) {
-                        detectTapGestures(onTap = { showChrome = !showChrome })
-                    }
-                }
-            )
-    ) {
-        if (mediaFile != null && isVideo) {
-            key(mediaFile.absolutePath) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                val controller = MediaController(ctx)
-                                controller.setAnchorView(this)
-                                setMediaController(controller)
-                                setVideoPath(mediaFile.absolutePath)
-                                setOnPreparedListener { mp ->
-                                    mp.isLooping = false
-                                    start()
-                                }
+            .background(Color.Black.copy(alpha = backdropAlpha))
+            .graphicsLayer { translationY = dismissDragY }
+            .pointerInput(zoomScale <= 1.05f) {
+                if (zoomScale <= 1.05f) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (dismissDragY > 220f) {
+                                onBack()
+                            } else {
+                                dismissDragY = 0f
                             }
                         },
-                        onRelease = { vv ->
-                            runCatching { vv.stopPlayback() }
-                        },
-                        modifier = Modifier.fillMaxSize()
+                        onDragCancel = { dismissDragY = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            dismissDragY = (dismissDragY + dragAmount).coerceAtLeast(0f)
+                        }
                     )
                 }
             }
-        } else if (mediaFile != null) {
-            AsyncImage(
-                model = mediaFile,
-                contentDescription = label,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val sVal = (0.88f + 0.12f * enterAnim.value) * zoomScale
-                        scaleX = sVal
-                        scaleY = sVal
-                        translationX = panX
-                        translationY = panY
-                        alpha = enterAnim.value
+    ) {
+        if (pages.isNotEmpty()) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = zoomScale <= 1.05f,
+                modifier = Modifier.fillMaxSize()
+            ) { pageIndex ->
+                val (pagePath, pageLabel) = pages[pageIndex]
+                val pageFile = remember(pagePath) { File(pagePath) }
+                val isVideo = remember(pagePath) {
+                    pageFile.extension.lowercase(Locale.US) in setOf("mp4", "mkv", "3gp", "webm", "mov", "m4v")
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (!isVideo) {
+                                Modifier
+                                    .pointerInput(pagePath) {
+                                        detectTapGestures(
+                                            onTap = { showChrome = !showChrome },
+                                            onDoubleTap = {
+                                                if (zoomScale > 1.1f) {
+                                                    zoomScale = 1f
+                                                    panX = 0f
+                                                    panY = 0f
+                                                } else {
+                                                    zoomScale = 2.4f
+                                                }
+                                            }
+                                        )
+                                    }
+                                    .pointerInput(pagePath) {
+                                        detectTransformGestures { _, pan, zoom, _ ->
+                                            val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                                            zoomScale = nextScale
+                                            if (nextScale > 1f) {
+                                                panX += pan.x
+                                                panY += pan.y
+                                            } else {
+                                                panX = 0f
+                                                panY = 0f
+                                            }
+                                        }
+                                    }
+                            } else {
+                                Modifier.pointerInput(pagePath) {
+                                    detectTapGestures(onTap = { showChrome = !showChrome })
+                                }
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isVideo) {
+                        val isCurrent = pagerState.currentPage == pageIndex
+                        key(pageFile.absolutePath) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    VideoView(ctx).apply {
+                                        val controller = MediaController(ctx)
+                                        controller.setAnchorView(this)
+                                        setMediaController(controller)
+                                        setVideoPath(pageFile.absolutePath)
+                                        setOnPreparedListener { mp ->
+                                            mp.isLooping = false
+                                            if (isCurrent) start()
+                                        }
+                                    }
+                                },
+                                update = { vv ->
+                                    if (!isCurrent && vv.isPlaying) {
+                                        vv.pause()
+                                    }
+                                },
+                                onRelease = { vv ->
+                                    runCatching { vv.stopPlayback() }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else {
+                        AsyncImage(
+                            model = pageFile,
+                            contentDescription = pageLabel,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val isCurrent = pagerState.currentPage == pageIndex
+                                    val sVal = (0.88f + 0.12f * enterAnim.value) * (if (isCurrent) zoomScale else 1f)
+                                    scaleX = sVal
+                                    scaleY = sVal
+                                    translationX = if (isCurrent) panX else 0f
+                                    translationY = if (isCurrent) panY else 0f
+                                    alpha = enterAnim.value
+                                }
+                        )
                     }
-            )
+                }
+            }
         } else {
             Text(
                 text = label,
@@ -2266,16 +2508,33 @@ fun MediaViewerOverlay(
                         tint = Color.White
                     )
                 }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (!mediaPath.isNullOrBlank() && onSaveToGallery != null) {
-                    IconButton(onClick = { onSaveToGallery(mediaPath) }) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activeLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (pages.size > 1) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} of ${pages.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.75f)
+                        )
+                    }
+                }
+                if (!activePath.isNullOrBlank() && onShareMedia != null) {
+                    IconButton(onClick = { onShareMedia(activePath) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share media",
+                            tint = Color.White
+                        )
+                    }
+                }
+                if (!activePath.isNullOrBlank() && onSaveToGallery != null) {
+                    IconButton(onClick = { onSaveToGallery(activePath) }) {
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = "Save to gallery",

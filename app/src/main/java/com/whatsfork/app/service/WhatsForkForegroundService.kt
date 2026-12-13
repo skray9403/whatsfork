@@ -23,6 +23,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.flow.firstOrNull
+import java.util.concurrent.TimeUnit
 
 class WhatsForkForegroundService : Service() {
 
@@ -139,6 +148,32 @@ class WhatsForkForegroundService : Service() {
         const val KEY_REMOTE_REPLY = "key_remote_reply"
         const val EXTRA_CHAT_JID = "extra_chat_jid"
         const val ACTION_DIRECT_REPLY = "com.whatsfork.app.ACTION_DIRECT_REPLY"
+        const val ACTION_MARK_READ = "com.whatsfork.app.ACTION_MARK_READ"
+        private const val WATCHDOG_WORK_NAME = "whatsfork_sync_watchdog"
+
+        fun scheduleWatchdog(context: Context) {
+            runCatching {
+                val request = PeriodicWorkRequestBuilder<SyncWatchdogWorker>(15, TimeUnit.MINUTES)
+                    .setConstraints(
+                        Constraints.Builder()
+                            .setRequiredNetworkType(NetworkType.CONNECTED)
+                            .build()
+                    )
+                    .build()
+                WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                    WATCHDOG_WORK_NAME,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    request
+                )
+            }
+        }
+
+        fun cancelChatNotification(context: Context, chatJid: String) {
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.cancel(notificationIdForChat(chatJid))
+            }
+        }
 
         fun notificationIdForChat(chatJid: String): Int =
             2000 + (chatJid.hashCode() and 0x7FFF)
@@ -148,15 +183,11 @@ class WhatsForkForegroundService : Service() {
             chatJid: String,
             senderName: String,
             messageBody: String,
-            lockMode: LockScreenContentMode
+            lockMode: LockScreenContentMode,
+            recentMessages: List<Pair<String, Long>> = emptyList()
         ) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             val displayTitle = if (lockMode == LockScreenContentMode.HIDDEN) "WhatsFork" else senderName
-            val displayBody = when (lockMode) {
-                LockScreenContentMode.FULL -> messageBody
-                LockScreenContentMode.SENDER_ONLY -> "New encrypted message"
-                LockScreenContentMode.HIDDEN -> "New message"
-            }
             val notifId = notificationIdForChat(chatJid)
             val person = Person.Builder().setName(displayTitle).build()
             val remoteInput = RemoteInput.Builder(KEY_REMOTE_REPLY)
@@ -178,6 +209,22 @@ class WhatsForkForegroundService : Service() {
                 replyPendingIntent
             ).addRemoteInput(remoteInput).build()
 
+            val markReadIntent = Intent(context, MarkReadReceiver::class.java).apply {
+                action = ACTION_MARK_READ
+                putExtra(EXTRA_CHAT_JID, chatJid)
+            }
+            val markReadPendingIntent = PendingIntent.getBroadcast(
+                context,
+                notifId + 100_000,
+                markReadIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val markReadAction = NotificationCompat.Action.Builder(
+                android.R.drawable.checkbox_on_background,
+                "Mark as read",
+                markReadPendingIntent
+            ).build()
+
             val openIntent = PendingIntent.getActivity(
                 context,
                 notifId,
@@ -187,14 +234,26 @@ class WhatsForkForegroundService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
+            val style = NotificationCompat.MessagingStyle(person)
+            if (lockMode == LockScreenContentMode.FULL && recentMessages.isNotEmpty()) {
+                recentMessages.takeLast(5).forEach { (body, ts) ->
+                    style.addMessage(body.ifBlank { "New message" }, ts, person)
+                }
+            } else {
+                val displayBody = when (lockMode) {
+                    LockScreenContentMode.FULL -> messageBody.ifBlank { "New message" }
+                    LockScreenContentMode.SENDER_ONLY -> "New encrypted message"
+                    LockScreenContentMode.HIDDEN -> "New message"
+                }
+                style.addMessage(displayBody, System.currentTimeMillis(), person)
+            }
+
             val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setContentIntent(openIntent)
-                .setStyle(
-                    NotificationCompat.MessagingStyle(person)
-                        .addMessage(displayBody, System.currentTimeMillis(), person)
-                )
+                .setStyle(style)
                 .addAction(replyAction)
+                .addAction(markReadAction)
                 .setAutoCancel(true)
                 .build()
             nm.notify(notifId, notification)
@@ -238,5 +297,43 @@ class BootReceiver : BroadcastReceiver() {
                 )
             }
         }
+    }
+}
+
+
+class MarkReadReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != WhatsForkForegroundService.ACTION_MARK_READ) return
+        val chatJid = intent.getStringExtra(WhatsForkForegroundService.EXTRA_CHAT_JID) ?: return
+        val app = context.applicationContext as? WhatsForkApplication ?: return
+        val pendingResult = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                app.syncRepository.markChatRead(chatJid)
+                WhatsForkForegroundService.cancelChatNotification(context, chatJid)
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}
+
+class SyncWatchdogWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as? WhatsForkApplication ?: return Result.success()
+        val prefs = app.prefsRepository.preferences.firstOrNull()
+        if (prefs?.isLinked == true) {
+            runCatching {
+                applicationContext.startForegroundService(
+                    Intent(applicationContext, WhatsForkForegroundService::class.java)
+                )
+            }
+            runCatching { app.syncRepository.startBridge() }
+            runCatching { app.syncRepository.flushPendingOutbox() }
+        }
+        return Result.success()
     }
 }
