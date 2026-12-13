@@ -153,7 +153,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Brush
 import com.whatsfork.app.ui.theme.LocalExpressiveGradients
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ChatsRoot(
     chats: List<ChatEntity>,
@@ -931,7 +931,7 @@ fun ChatsRoot(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(horizontal = 4.dp, vertical = 2.dp)
-                                                .clip(RoundedCornerShape(WhatsForkRadii.Card))
+                                                .clip(RoundedCornerShape(WhatsForkRadii.BannerCard))
                                                 .background(bgColor)
                                                 .padding(horizontal = 20.dp),
                                             contentAlignment = if (isPinDir) Alignment.CenterStart else Alignment.CenterEnd
