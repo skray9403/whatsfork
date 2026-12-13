@@ -1133,6 +1133,7 @@ fun AppearanceSettingsScreen(
     onToggleDynamicColor: (Boolean) -> Unit = {},
     onToggleAmoledBlack: (Boolean) -> Unit = {},
     onToggleExpressiveGradients: (Boolean) -> Unit = {},
+    onToggleUseSystemFont: (Boolean) -> Unit = {},
     onToggleReducedMotion: (Boolean) -> Unit,
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -1208,6 +1209,21 @@ fun AppearanceSettingsScreen(
                             onCheckedChange = onToggleExpressiveGradients
                         )
                     }
+                }
+            }
+            item(key = "typography_card") {
+                SettingsSectionHeader("Typography")
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(WhatsForkRadii.GroupedOuter),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    SettingsSwitchRow(
+                        title = "System Font",
+                        subtitle = "Use your device's default typeface instead of Plus Jakarta Sans",
+                        checked = prefs.useSystemFont,
+                        onCheckedChange = onToggleUseSystemFont
+                    )
                 }
             }
             item(key = "motion_card") {

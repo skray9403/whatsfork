@@ -1,8 +1,4 @@
 package com.whatsfork.app.ui.screens
-import androidx.compose.material3.rememberSwipeToDismissBoxState
-import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.ExperimentalMaterial3Api
 
 import androidx.compose.ui.graphics.graphicsLayer
 
@@ -153,7 +149,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Brush
 import com.whatsfork.app.ui.theme.LocalExpressiveGradients
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatsRoot(
     chats: List<ChatEntity>,
@@ -860,8 +856,7 @@ fun ChatsRoot(
 
                         items(displayedChats, key = { it.jid }, contentType = { "chat_row" }) { chat ->
                             val isSelected = chat.jid in selectedJids
-                            if (inSelectionMode) {
-                                ChatRow(
+                            ChatRow(
                                 modifier = Modifier.animateItem(
                                     placementSpec = GoogleMessagesMotion.snappySpring()
                                 ),
@@ -894,101 +889,6 @@ fun ChatsRoot(
                                     }
                                 }
                             )
-                            } else {
-                                val dismissState = rememberSwipeToDismissBoxState(
-                                    confirmValueChange = { target ->
-                                        when (target) {
-                                            SwipeToDismissBoxValue.StartToEnd -> {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                onPinChats(setOf(chat.jid), !chat.isPinned)
-                                                false
-                                            }
-                                            SwipeToDismissBoxValue.EndToStart -> {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                onArchiveChats(setOf(chat.jid))
-                                                false
-                                            }
-                                            SwipeToDismissBoxValue.Settled -> false
-                                        }
-                                    }
-                                )
-                                SwipeToDismissBox(
-                                    state = dismissState,
-                                    backgroundContent = {
-                                        val dir = dismissState.dismissDirection
-                                        val isPinDir = dir == SwipeToDismissBoxValue.StartToEnd
-                                        val bgColor = when (dir) {
-                                            SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer
-                                            SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.secondaryContainer
-                                            else -> Color.Transparent
-                                        }
-                                        val iconTint = when (dir) {
-                                            SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.onPrimaryContainer
-                                            SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.onSecondaryContainer
-                                            else -> Color.Transparent
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                                                .clip(RoundedCornerShape(WhatsForkRadii.BannerCard))
-                                                .background(bgColor)
-                                                .padding(horizontal = 20.dp),
-                                            contentAlignment = if (isPinDir) Alignment.CenterStart else Alignment.CenterEnd
-                                        ) {
-                                            if (dir != SwipeToDismissBoxValue.Settled) {
-                                                Icon(
-                                                    imageVector = if (isPinDir) {
-                                                        if (chat.isPinned) Icons.Outlined.PushPin else Icons.Rounded.PushPin
-                                                    } else {
-                                                        Icons.Rounded.Archive
-                                                    },
-                                                    contentDescription = if (isPinDir) {
-                                                        if (chat.isPinned) "Unpin chat" else "Pin chat"
-                                                    } else {
-                                                        "Archive chat"
-                                                    },
-                                                    tint = iconTint
-                                                )
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    ChatRow(
-                                modifier = Modifier.animateItem(
-                                    placementSpec = GoogleMessagesMotion.snappySpring()
-                                ),
-                                chat = chat,
-                                avatarPath = avatarPaths[chat.jid],
-                                draftText = chatDrafts[chat.jid],
-                                onRequestAvatar = { onRequestAvatar(chat.jid) },
-                                isSelected = isSelected,
-                                onClick = {
-                                    if (inSelectionMode) {
-                                        selectedJids = if (isSelected) selectedJids - chat.jid else selectedJids + chat.jid
-                                    } else {
-                                        if (isInlineSearchOpen) {
-                                            isInlineSearchOpen = false
-                                            inlineSearchQuery = ""
-                                            searchFilterTab = 0
-                                            keyboardController?.hide()
-                                        }
-                                        onChatClick(chat.jid)
-                                    }
-                                },
-                                onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    selectedJids = if (isSelected) selectedJids - chat.jid else selectedJids + chat.jid
-                                },
-                                onAvatarLongClick = {
-                                    if (!inSelectionMode) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onPeekChat(chat)
-                                    }
-                                }
-                            )
-                                }
-                            }
                         }
 
                         if (isInlineSearchOpen && searchFilterTab != 2) {

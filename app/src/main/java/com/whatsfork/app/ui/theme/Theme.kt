@@ -75,6 +75,7 @@ fun WhatsForkTheme(
     dynamicColor: Boolean = true,
     amoledBlack: Boolean = false,
     expressiveGradients: Boolean = true,
+    useSystemFont: Boolean = true,
     reducedMotionOverride: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -131,7 +132,7 @@ fun WhatsForkTheme(
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = WhatsForkTypography,
+            typography = remember(useSystemFont) { whatsForkTypography(useSystemFont) },
             shapes = WhatsForkShapes,
             motionScheme = if (reducedMotion) MotionScheme.standard() else MotionScheme.expressive(),
             content = content

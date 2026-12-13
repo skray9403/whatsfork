@@ -304,6 +304,7 @@ fun WhatsForkApp(
         dynamicColor = prefs.dynamicColor,
         amoledBlack = prefs.amoledBlack,
         expressiveGradients = prefs.expressiveGradients,
+        useSystemFont = prefs.useSystemFont,
         reducedMotionOverride = prefs.reducedMotion
     ) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -1555,6 +1556,7 @@ fun WhatsForkApp(
                                     onToggleDynamicColor = { scope.launch { app.prefsRepository.setDynamicColor(it) } },
                                     onToggleAmoledBlack = { scope.launch { app.prefsRepository.setAmoledBlack(it) } },
                                     onToggleExpressiveGradients = { scope.launch { app.prefsRepository.setExpressiveGradients(it) } },
+                                    onToggleUseSystemFont = { scope.launch { app.prefsRepository.setUseSystemFont(it) } },
                                     onToggleReducedMotion = { scope.launch { app.prefsRepository.setReducedMotion(it) } },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
