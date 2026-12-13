@@ -1,4 +1,9 @@
 package com.whatsfork.app.ui.screens
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.imePadding
 
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.viewinterop.AndroidView
@@ -113,6 +118,16 @@ import androidx.compose.runtime.key
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.graphics.graphicsLayer
 
+const val STATUS_EXPIRY_MS = 24L * 60L * 60L * 1000L
+
+fun StatusEntity.isDisplayableStatus(): Boolean =
+    !authorJid.equals("status@broadcast", ignoreCase = true) &&
+        !authorName.equals("status@broadcast", ignoreCase = true) &&
+        !previewText.contains("Waiting for encrypted message", ignoreCase = true)
+
+fun StatusEntity.isExpiredStatus(nowMs: Long = System.currentTimeMillis()): Boolean =
+    timestampMs > 0L && (nowMs - timestampMs) >= STATUS_EXPIRY_MS
+
 @Composable
 fun StatusRoot(
     statuses: List<StatusEntity>,
@@ -130,6 +145,13 @@ fun StatusRoot(
     val semantics = LocalWhatsForkSemantics.current
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     var showJoinChannelDialog by remember { mutableStateOf(false) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -173,10 +195,8 @@ fun StatusRoot(
                 )
             }
 
-            val visibleStatuses = statuses.filterNot { st ->
-                st.authorJid.equals("status@broadcast", ignoreCase = true) ||
-                    st.authorName.equals("status@broadcast", ignoreCase = true) ||
-                    st.previewText.contains("Waiting for encrypted message", ignoreCase = true)
+            val visibleStatuses = statuses.filter { st ->
+                st.isDisplayableStatus() && !st.isExpiredStatus(nowMs)
             }
             if (visibleStatuses.isEmpty()) {
                 item(key = "empty_status") {
@@ -592,6 +612,7 @@ fun StatusViewerOverlay(
     onToggleMuteAuthor: ((Boolean) -> Unit)? = null,
     onDelete: ((String) -> Unit)? = null,
     onMarkViewed: ((String) -> Unit)? = null,
+    onReplyStatus: ((StatusEntity, String) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -617,6 +638,8 @@ fun StatusViewerOverlay(
     var progress by remember(activeStatus.id) { mutableFloatStateOf(0f) }
     var confirmDelete by remember { mutableStateOf(false) }
     var isPaused by remember { mutableStateOf(false) }
+    var replyDraft by remember(activeStatus.id) { mutableStateOf("") }
+    var isReplyFocused by remember { mutableStateOf(false) }
     val initialPath = remember(activeStatus.id, imagePath) {
         resolveLocalPath(activeStatus.id) ?: if (activeStatus.id == status.id) imagePath else null
     }
@@ -636,8 +659,8 @@ fun StatusViewerOverlay(
     }
 
     var videoDurationMs by remember(activeStatus.id) { mutableLongStateOf(0L) }
-    LaunchedEffect(activeStatus.id, confirmDelete, isLoadingMedia, isPaused, videoDurationMs) {
-        if (confirmDelete || isLoadingMedia || isPaused) return@LaunchedEffect
+    LaunchedEffect(activeStatus.id, confirmDelete, isLoadingMedia, isPaused, isReplyFocused, replyDraft.isNotEmpty(), videoDurationMs) {
+        if (confirmDelete || isLoadingMedia || isPaused || isReplyFocused || replyDraft.isNotEmpty()) return@LaunchedEffect
         val totalMs = if (videoDurationMs > 1000L) videoDurationMs else 7000L
         val stepMs = 50L
         val startProgress = progress
@@ -974,6 +997,84 @@ fun StatusViewerOverlay(
                             contentDescription = "Delete status",
                             tint = if (isImmersiveDark) Color(0xFFFF8A80) else MaterialTheme.colorScheme.error
                         )
+                    }
+                }
+            }
+        }
+
+        if (!activeStatus.isMine && onReplyStatus != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = CircleShape,
+                    color = if (isImmersiveDark) {
+                        Color.Black.copy(alpha = 0.56f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isImmersiveDark) Color.White.copy(alpha = 0.24f) else MaterialTheme.colorScheme.outlineVariant
+                    )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (replyDraft.isEmpty()) {
+                            Text(
+                                text = "Reply to ${activeStatus.authorName}\u2026",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isImmersiveDark) Color.White.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = replyDraft,
+                            onValueChange = { replyDraft = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = fgColor),
+                            cursorBrush = SolidColor(if (isImmersiveDark) Color.White else MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { isReplyFocused = it.isFocused }
+                        )
+                    }
+                }
+                if (replyDraft.isNotBlank()) {
+                    Surface(
+                        onClick = {
+                            val trimmed = replyDraft.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onReplyStatus(activeStatus, trimmed)
+                                replyDraft = ""
+                                isReplyFocused = false
+                            }
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Send status reply",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }

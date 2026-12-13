@@ -273,6 +273,13 @@ fun ChatDetailScreen(
     var isInChatSearchOpen by remember { mutableStateOf(false) }
     var inChatSearchQuery by remember { mutableStateOf("") }
     var activeSearchMatchPos by remember { mutableIntStateOf(0) }
+    var highlightedReplyMsgId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(highlightedReplyMsgId) {
+        if (highlightedReplyMsgId != null) {
+            kotlinx.coroutines.delay(1600L)
+            highlightedReplyMsgId = null
+        }
+    }
     BackHandler(enabled = isInChatSearchOpen) {
         isInChatSearchOpen = false
         inChatSearchQuery = ""
@@ -755,8 +762,8 @@ fun ChatDetailScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .then(
-                                            if (activeMatchIndex == index) {
-                                                Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                            if (activeMatchIndex == index || highlightedReplyMsgId == msg.clientMsgId) {
+                                                Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
                                             } else {
                                                 Modifier
                                             }
@@ -966,6 +973,20 @@ fun ChatDetailScreen(
                                                     }
                                                 },
                                                 quotedMessage = msg.replyToMsgId?.let { messageLookup[it] },
+                                                onQuotedReplyTap = msg.replyToMsgId?.let { targetId ->
+                                                    val targetIdx = newestFirst.indexOfFirst {
+                                                        it.clientMsgId == targetId || it.serverMsgId == targetId
+                                                    }
+                                                    if (targetIdx >= 0) {
+                                                        {
+                                                            val offset = if (!typingState.isNullOrBlank()) 1 else 0
+                                                            highlightedReplyMsgId = newestFirst[targetIdx].clientMsgId
+                                                            sharedRevealScope.launch {
+                                                                messageListState.animateScrollToItem(targetIdx + offset)
+                                                            }
+                                                        }
+                                                    } else null
+                                                },
                                                 showSenderName = isGroupChat,
                                                 senderAvatarPath = if (isGroupChat && !msg.fromMe) avatarPaths[msg.senderJid] else null,
                                                 onRequestSenderAvatar = if (isGroupChat && !msg.fromMe && msg.senderJid.isNotBlank()) {

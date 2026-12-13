@@ -120,6 +120,7 @@ fun WhatsForkMessageBubble(
     isMultiSelected: Boolean = false,
     linkPreviewsEnabled: Boolean = true,
     onDoubleTapReact: (() -> Unit)? = null,
+    onQuotedReplyTap: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val semantics = LocalWhatsForkSemantics.current
@@ -417,6 +418,13 @@ fun WhatsForkMessageBubble(
                                 end = if (isVisualMedia) 8.dp else 0.dp,
                                 top = if (isVisualMedia) 8.dp else 0.dp,
                                 bottom = 6.dp
+                            )
+                            .then(
+                                if (onQuotedReplyTap != null) {
+                                    Modifier.clickable(onClick = onQuotedReplyTap)
+                                } else {
+                                    Modifier
+                                }
                             ),
                         shape = RoundedCornerShape(14.dp),
                         color = contentColor.copy(alpha = 0.12f)

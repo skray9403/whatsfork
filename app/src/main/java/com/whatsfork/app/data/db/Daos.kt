@@ -87,6 +87,9 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE clientMsgId = :msgId OR serverMsgId = :msgId LIMIT 1")
     suspend fun getByAnyId(msgId: String): MessageEntity?
 
+    @Query("SELECT * FROM messages WHERE serverMsgId IN (:ids) OR clientMsgId IN (:ids) ORDER BY timestampMs DESC")
+    suspend fun getMessagesByIds(ids: List<String>): List<MessageEntity>
+
     @Query("SELECT serverMsgId FROM messages WHERE chatJid = :chatJid AND fromMe = 0 AND serverMsgId IS NOT NULL ORDER BY timestampMs DESC LIMIT :limit")
     suspend fun getRecentIncomingServerIds(chatJid: String, limit: Int = 20): List<String>
 

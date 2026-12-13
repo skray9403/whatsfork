@@ -145,6 +145,13 @@ class SyncRepository(
         }
     }
 
+    suspend fun getStarredMessages(ids: Set<String>): List<MessageEntity> = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) emptyList()
+        else ids.chunked(500).flatMap { db.messageDao().getMessagesByIds(it) }
+            .distinctBy { it.clientMsgId }
+            .sortedByDescending { it.timestampMs }
+    }
+
     fun getDraft(chatJid: String): String = _chatDrafts.value[chatJid].orEmpty()
 
     fun saveDraft(chatJid: String, text: String) {
@@ -1028,6 +1035,13 @@ class SyncRepository(
             )
             Unit
         }
+    }
+
+    suspend fun deleteArchivedStatusLocal(statusId: String) = withContext(Dispatchers.IO) {
+        db.statusDao().deleteStatus(statusId)
+        runCatching { statusImageFile(statusId)?.delete() }
+        runCatching { statusProtoFile(statusId).delete() }
+        runCatching { statusMetaFile(statusId).delete() }
     }
 
     suspend fun revokeStatus(statusId: String): Result<Unit> = withContext(Dispatchers.IO) {

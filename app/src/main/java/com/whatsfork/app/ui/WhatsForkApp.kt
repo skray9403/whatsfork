@@ -1,4 +1,9 @@
 package com.whatsfork.app.ui
+import com.whatsfork.app.ui.screens.isExpiredStatus
+import com.whatsfork.app.ui.screens.isDisplayableStatus
+import com.whatsfork.app.ui.screens.StatusArchiveScreen
+import com.whatsfork.app.ui.screens.StarredMessagesScreen
+import androidx.compose.runtime.produceState
 
 import androidx.compose.foundation.background
 
@@ -1210,15 +1215,21 @@ fun WhatsForkApp(
                                         "name:${route.status.authorName.trim().lowercase(java.util.Locale.US)}"
                                     else -> "jid:${route.status.authorJid.substringBefore('@')}"
                                 }
-                                val authorBundle = remember(statuses, authorKey) {
+                                val viewerNowMs = remember(route.status.id) { System.currentTimeMillis() }
+                                val isViewingArchived = route.status.isExpiredStatus(viewerNowMs)
+                                val authorBundle = remember(statuses, authorKey, isViewingArchived) {
                                     statuses.filter { st ->
-                                        val k = when {
-                                            st.isMine -> "me"
-                                            st.authorName.isNotBlank() && !st.authorName.startsWith("+") ->
-                                                "name:${st.authorName.trim().lowercase(java.util.Locale.US)}"
-                                            else -> "jid:${st.authorJid.substringBefore('@')}"
-                                        }
-                                        k == authorKey
+                                        st.isDisplayableStatus() &&
+                                            st.isExpiredStatus(viewerNowMs) == isViewingArchived &&
+                                            run {
+                                                val k = when {
+                                                    st.isMine -> "me"
+                                                    st.authorName.isNotBlank() && !st.authorName.startsWith("+") ->
+                                                        "name:${st.authorName.trim().lowercase(java.util.Locale.US)}"
+                                                    else -> "jid:${st.authorJid.substringBefore('@')}"
+                                                }
+                                                k == authorKey
+                                            }
                                     }.sortedBy { it.timestampMs }.ifEmpty { listOf(route.status) }
                                 }
                                 StatusViewerOverlay(
@@ -1284,6 +1295,21 @@ fun WhatsForkApp(
                                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                             }
                                             if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                        }
+                                    } else null,
+                                    onReplyStatus = if (!route.status.isMine) {
+                                        { st, replyText ->
+                                            scope.launch {
+                                                val preview = st.previewText.ifBlank { "Status update" }
+                                                app.syncRepository.enqueueOutgoingMessage(
+                                                    chatJid = st.authorJid,
+                                                    text = replyText,
+                                                    replyToMsgId = st.id,
+                                                    replyToSender = st.authorJid,
+                                                    replyToText = "Status: $preview"
+                                                )
+                                                Toast.makeText(context, "Reply sent to ${st.authorName}", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
                                     } else null,
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
@@ -1376,11 +1402,19 @@ fun WhatsForkApp(
                                     }
                                 }
                             }
-                            AppRoute.Settings -> SettingsRoot(
+                            AppRoute.Settings -> {
+                                val allStatuses by app.syncRepository.statuses.collectAsState(initial = emptyList())
+                                val archivedStatusCount = remember(allStatuses) {
+                                    val now = System.currentTimeMillis()
+                                    allStatuses.count { it.isDisplayableStatus() && it.isExpiredStatus(now) }
+                                }
+                                SettingsRoot(
                                 prefs = prefs,
                                 avatarPath = avatarPaths["me"],
                                 connectionState = connectionState,
                                 archivedCount = archivedCount,
+                                starredCount = prefs.starredMessageIds.size,
+                                archivedStatusCount = archivedStatusCount,
                                 onRequestOwnAvatar = { app.syncRepository.ensureAvatarLoaded("me", preview = false) },
                                 onOpenSubRoute = { sub -> backStack.add(AppRoute.SettingsSub(sub)) },
                                 onOpenArchived = { backStack.add(AppRoute.Archived) },
@@ -1402,6 +1436,7 @@ fun WhatsForkApp(
                                     }
                                 }
                             )
+                            }
                             is AppRoute.SettingsSub -> when (route.sub) {
                                 SettingsSubRoute.PROFILE -> ProfileSettingsScreen(
                                     prefs = prefs,
@@ -1520,6 +1555,69 @@ fun WhatsForkApp(
                                     onToggleReducedMotion = { scope.launch { app.prefsRepository.setReducedMotion(it) } },
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )
+                                SettingsSubRoute.STARRED -> {
+                                    val starredMessages by produceState(
+                                        initialValue = emptyList<com.whatsfork.app.data.db.MessageEntity>(),
+                                        key1 = prefs.starredMessageIds
+                                    ) {
+                                        value = app.syncRepository.getStarredMessages(prefs.starredMessageIds)
+                                    }
+                                    StarredMessagesScreen(
+                                        starredMessages = starredMessages,
+                                        chats = chats,
+                                        onOpenChat = { jid ->
+                                            backStack.add(AppRoute.ChatDetail(jid))
+                                        },
+                                        onUnstar = { msg ->
+                                            scope.launch {
+                                                app.syncRepository.starMessage(msg, false)
+                                                Toast.makeText(context, "Message unstarred", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                    )
+                                }
+                                SettingsSubRoute.STATUS_ARCHIVE -> {
+                                    val allStatuses by app.syncRepository.statuses.collectAsState(initial = emptyList())
+                                    val archivedStatuses = remember(allStatuses) {
+                                        val now = System.currentTimeMillis()
+                                        allStatuses
+                                            .filter { it.isDisplayableStatus() && it.isExpiredStatus(now) }
+                                            .sortedByDescending { it.timestampMs }
+                                    }
+                                    StatusArchiveScreen(
+                                        archivedStatuses = archivedStatuses,
+                                        resolveLocalPath = { sid -> app.syncRepository.statusImageFile(sid)?.absolutePath },
+                                        onOpenStatus = { st -> backStack.add(AppRoute.StatusViewer(st)) },
+                                        onSaveToGallery = { path ->
+                                            val file = File(path)
+                                            val ext = file.extension.lowercase()
+                                            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                                                ?: if (ext == "mp4") "video/mp4" else "image/jpeg"
+                                            runCatching {
+                                                app.syncRepository.saveMediaToDeviceGallery(file, mime)
+                                                Toast.makeText(context, "Saved to Gallery", Toast.LENGTH_SHORT).show()
+                                            }.onFailure {
+                                                Toast.makeText(context, "Couldn't save status media", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onDeleteStatus = { sid ->
+                                            scope.launch {
+                                                app.syncRepository.deleteArchivedStatusLocal(sid)
+                                                Toast.makeText(context, "Archived status removed", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onClearAll = {
+                                            scope.launch {
+                                                archivedStatuses.forEach { st ->
+                                                    app.syncRepository.deleteArchivedStatusLocal(st.id)
+                                                }
+                                                Toast.makeText(context, "Status archive cleared", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
+                                    )
+                                }
                                 SettingsSubRoute.ABOUT -> AboutRisksScreen(
                                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }
                                 )

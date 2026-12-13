@@ -1,4 +1,16 @@
 package com.whatsfork.app.ui.screens
+import com.whatsfork.app.util.FastTimeFormatter
+import com.whatsfork.app.ui.components.stripWhatsAppMarkdown
+import com.whatsfork.app.data.db.StatusEntity
+import com.whatsfork.app.data.db.MessageEntity
+import com.whatsfork.app.data.db.ChatEntity
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 
 import androidx.compose.material3.IconButton
 
@@ -108,6 +120,8 @@ enum class SettingsSubRoute(val title: String) {
     NOTIFICATIONS("Notifications"),
     PRIVACY("Privacy & Security"),
     STORAGE("Storage & Device"),
+    STARRED("Starred Messages"),
+    STATUS_ARCHIVE("Status Archive"),
     ABOUT("About & Safety")
 }
 
@@ -126,6 +140,8 @@ fun SettingsRoot(
     avatarPath: String?,
     connectionState: ConnectionState,
     archivedCount: Int = 0,
+    starredCount: Int = 0,
+    archivedStatusCount: Int = 0,
     onRequestOwnAvatar: () -> Unit = {},
     onOpenSubRoute: (SettingsSubRoute) -> Unit,
     onOpenArchived: () -> Unit = {},
@@ -181,6 +197,19 @@ fun SettingsRoot(
     var showMarkAllReadConfirm by remember { mutableStateOf(false) }
 
     val quickEntries = listOf(
+        SettingsHubEntry(
+            title = "Starred Messages",
+            badge = starredCount.takeIf { it > 0 }?.toString(),
+            icon = Icons.Outlined.StarOutline,
+            onClick = { onOpenSubRoute(SettingsSubRoute.STARRED) }
+        ),
+        SettingsHubEntry(
+            title = "Status Archive",
+            subtitle = "Saved statuses older than 24h",
+            badge = archivedStatusCount.takeIf { it > 0 }?.toString(),
+            icon = Icons.Outlined.History,
+            onClick = { onOpenSubRoute(SettingsSubRoute.STATUS_ARCHIVE) }
+        ),
         SettingsHubEntry(
             title = "Archived",
             badge = archivedCount.takeIf { it > 0 }?.toString(),
@@ -1253,5 +1282,341 @@ fun AboutRisksScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun StarredMessagesScreen(
+    starredMessages: List<MessageEntity>,
+    chats: List<ChatEntity>,
+    onOpenChat: (String) -> Unit,
+    onUnstar: (MessageEntity) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val chatNameByJid = remember(chats) {
+        chats.associate { it.jid to it.displayName }
+    }
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        FloatingPillHeader(
+            title = "Starred Messages",
+            subtitle = if (starredMessages.isEmpty()) null else "${starredMessages.size} saved",
+            leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
+            onLeadingClick = onBack,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        )
+        if (starredMessages.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.StarOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Text(
+                        text = "No starred messages yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Long-press any message in a chat and tap Star to keep it here for quick access.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                itemsIndexed(starredMessages, key = { _, m -> m.clientMsgId }) { index, msg ->
+                    val chatTitle = chatNameByJid[msg.chatJid]
+                        ?: ContactPhoneFormatter.formatChatTitle("", msg.chatJid)
+                    val senderLabel = if (msg.fromMe) "You" else msg.senderName.ifBlank { chatTitle }
+                    val previewText = when {
+                        msg.body.isNotBlank() -> stripWhatsAppMarkdown(msg.body)
+                        !msg.mediaLabel.isNullOrBlank() -> msg.mediaLabel
+                        !msg.mediaType.isNullOrBlank() -> msg.mediaType.replaceFirstChar { it.uppercase() }
+                        else -> "Message"
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(segmentedCardShape(index, starredMessages.size))
+                            .clickable { onOpenChat(msg.chatJid) },
+                        shape = segmentedCardShape(index, starredMessages.size),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (senderLabel == chatTitle) chatTitle else "$senderLabel · $chatTitle",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = FastTimeFormatter.formatRelativeChatListTime(msg.timestampMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = previewText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { onUnstar(msg) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = "Unstar message",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StatusArchiveScreen(
+    archivedStatuses: List<StatusEntity>,
+    resolveLocalPath: (String) -> String?,
+    onOpenStatus: (StatusEntity) -> Unit,
+    onSaveToGallery: (String) -> Unit,
+    onDeleteStatus: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var confirmClearAll by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        FloatingPillHeader(
+            title = "Status Archive",
+            subtitle = if (archivedStatuses.isEmpty()) "Older than 24h" else "${archivedStatuses.size} saved",
+            leadingIcon = Icons.AutoMirrored.Rounded.ArrowBack,
+            onLeadingClick = onBack,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            trailingContent = {
+                if (archivedStatuses.isNotEmpty()) {
+                    TextButton(onClick = { confirmClearAll = true }) {
+                        Text("Clear all", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        )
+        if (archivedStatuses.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Text(
+                        text = "No archived statuses yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Statuses automatically expire from Updates after 24 hours and are saved here locally.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                itemsIndexed(archivedStatuses, key = { _, st -> st.id }) { index, st ->
+                    val localPath = remember(st.id) { resolveLocalPath(st.id) }
+                    val localFile = remember(localPath) {
+                        localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(segmentedCardShape(index, archivedStatuses.size))
+                            .clickable { onOpenStatus(st) },
+                        shape = segmentedCardShape(index, archivedStatuses.size),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (localFile != null) {
+                                AsyncImage(
+                                    model = localFile,
+                                    contentDescription = st.authorName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                            } else {
+                                Surface(
+                                    modifier = Modifier.size(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.History,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (st.isMine) "My status" else st.authorName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (st.previewText.isNotBlank()) {
+                                    Text(
+                                        text = stripWhatsAppMarkdown(st.previewText),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = FastTimeFormatter.formatMonthDayTime24(st.timestampMs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (localFile != null) {
+                                IconButton(
+                                    onClick = { onSaveToGallery(localFile.absolutePath) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = "Save to gallery",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { onDeleteStatus(st.id) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Remove archived status",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmClearAll) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            title = { Text("Clear archived statuses?") },
+            text = { Text("This removes all saved expired statuses and their cached media from this device.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearAll = false
+                    onClearAll()
+                }) {
+                    Text("Clear all", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearAll = false }) { Text("Cancel") }
+            }
+        )
     }
 }
