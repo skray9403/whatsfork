@@ -345,15 +345,15 @@ fun ChatsRoot(
                             if (targetState) {
                                 (expandHorizontally(
                                     expandFrom = Alignment.End,
-                                    animationSpec = GoogleMessagesMotion.enterSpec(280)
-                                ) + fadeIn(GoogleMessagesMotion.fadeEnterSpec(200))) togetherWith
-                                    fadeOut(GoogleMessagesMotion.fadeExitSpec(120))
+                                    animationSpec = GoogleMessagesMotion.enterSpec(165)
+                                ) + fadeIn(GoogleMessagesMotion.fadeEnterSpec(110))) togetherWith
+                                    fadeOut(GoogleMessagesMotion.fadeExitSpec(80))
                             } else {
-                                fadeIn(GoogleMessagesMotion.fadeEnterSpec(180)) togetherWith
+                                fadeIn(GoogleMessagesMotion.fadeEnterSpec(105)) togetherWith
                                     (shrinkHorizontally(
                                         shrinkTowards = Alignment.End,
-                                        animationSpec = GoogleMessagesMotion.exitSpec(220)
-                                    ) + fadeOut(GoogleMessagesMotion.fadeExitSpec(140)))
+                                        animationSpec = GoogleMessagesMotion.exitSpec(120)
+                                    ) + fadeOut(GoogleMessagesMotion.fadeExitSpec(85)))
                             }
                         },
                         label = "homeHeaderSearchMorph"

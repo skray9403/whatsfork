@@ -1,4 +1,5 @@
 package com.whatsfork.app.ui.components
+import com.whatsfork.app.ui.theme.GoogleMessagesMotion
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -107,11 +108,11 @@ fun WhatsForkFloatingDock(
         AnimatedVisibility(
             visible = visible,
             enter = slideInVertically(
-                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                animationSpec = GoogleMessagesMotion.snappySpring(),
                 initialOffsetY = { it + 48 }
             ) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
             exit = slideOutVertically(
-                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                animationSpec = GoogleMessagesMotion.snappySpring(),
                 targetOffsetY = { it + 48 }
             ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
         ) {
@@ -157,8 +158,8 @@ private fun DetachedDockTabPill(
     val haptic = LocalHapticFeedback.current
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = GoogleMessagesMotion.snappySpring(),
         label = "dock_pill_scale_$label"
     )
     val containerColor by animateColorAsState(
@@ -167,7 +168,7 @@ private fun DetachedDockTabPill(
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        animationSpec = GoogleMessagesMotion.effectsSpring(),
         label = "dock_pill_bg_$label"
     )
     val contentColor by animateColorAsState(
@@ -176,12 +177,12 @@ private fun DetachedDockTabPill(
         } else {
             MaterialTheme.colorScheme.onSurface
         },
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        animationSpec = GoogleMessagesMotion.effectsSpring(),
         label = "dock_pill_fg_$label"
     )
     val hPad by animateDpAsState(
         targetValue = if (selected) 20.dp else 0.dp,
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        animationSpec = GoogleMessagesMotion.effectsSpring(),
         label = "dock_pill_hpad_$label"
     )
 

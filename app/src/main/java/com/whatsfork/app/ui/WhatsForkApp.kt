@@ -422,22 +422,25 @@ fun WhatsForkApp(
                                 val wasPredictive = committedPredictiveBack
                                 if (wasPredictive) {
                                     committedPredictiveBack = false
-                                    // Seamless release from Predictive Back card without snapping back to scale 1f
-                                    (fadeIn(GoogleMessagesMotion.fadeEnterSpec(140)) togetherWith
-                                        (scaleOut(GoogleMessagesMotion.exitSpec(160), targetScale = 0.86f) +
-                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(140)))).apply {
+                                    (fadeIn(GoogleMessagesMotion.fadeEnterSpec(90)) togetherWith
+                                        (scaleOut(GoogleMessagesMotion.snappySpring(), targetScale = 0.92f) +
+                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(90)))).apply {
                                         targetContentZIndex = -1f
                                     }
                                 } else if (isPop) {
-                                    // Opaque Material Shared Axis X pop: exiting screen stays ON TOP (targetContentZIndex = -1f)
-                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(220)) { -(it * 0.20f).toInt() } togetherWith
-                                        slideOutHorizontally(GoogleMessagesMotion.exitSpec(190)) { it }).apply {
+                                    // Featherlight Shared Axis X pop: crisp short glide + fast crossfade
+                                    ((slideInHorizontally(GoogleMessagesMotion.spatialSpring()) { -(it * 0.12f).toInt() } +
+                                        fadeIn(GoogleMessagesMotion.fadeEnterSpec(95))) togetherWith
+                                        (slideOutHorizontally(GoogleMessagesMotion.snappySpring()) { (it * 0.22f).toInt() } +
+                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(95)))).apply {
                                         targetContentZIndex = -1f
                                     }
                                 } else {
-                                    // Opaque Material Shared Axis X push: entering screen slides ON TOP (targetContentZIndex = 1f)
-                                    (slideInHorizontally(GoogleMessagesMotion.enterSpec(260)) { it } togetherWith
-                                        slideOutHorizontally(GoogleMessagesMotion.enterSpec(260)) { -(it * 0.20f).toInt() }).apply {
+                                    // Featherlight Shared Axis X push: instant glide + crisp fade
+                                    ((slideInHorizontally(GoogleMessagesMotion.spatialSpring()) { (it * 0.20f).toInt() } +
+                                        fadeIn(GoogleMessagesMotion.fadeEnterSpec(105))) togetherWith
+                                        (slideOutHorizontally(GoogleMessagesMotion.spatialSpring()) { -(it * 0.08f).toInt() } +
+                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(85)))).apply {
                                         targetContentZIndex = 1f
                                     }
                                 }

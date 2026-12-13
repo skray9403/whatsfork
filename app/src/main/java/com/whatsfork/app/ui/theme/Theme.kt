@@ -29,7 +29,7 @@ private fun animateThemeColor(target: Color, reducedMotion: Boolean): Color {
     if (reducedMotion) return target
     val animated by animateColorAsState(
         targetValue = target,
-        animationSpec = tween(durationMillis = 240),
+        animationSpec = tween(durationMillis = 130),
         label = "themeColor"
     )
     return animated

@@ -1294,7 +1294,7 @@ fun ChatDetailScreen(
                                     modifier = composerPillModifier
                                         .weight(1f)
                                         .animateContentSize(
-                                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                                            animationSpec = GoogleMessagesMotion.snappySpring()
                                         ),
                                     shape = RoundedCornerShape(28.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1572,7 +1572,7 @@ fun ChatDetailScreen(
                                 )
                                 val sendIconRotation by animateFloatAsState(
                                     targetValue = if (hasText) 0f else -24f,
-                                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                    animationSpec = GoogleMessagesMotion.snappySpring(),
                                     label = "composerSendRotation"
                                 )
 
@@ -1646,18 +1646,18 @@ fun ChatDetailScreen(
                         // Smoothly animated inline IME-height Attachment & Emoji tray
                         AnimatedVisibility(
                             visible = activeInlineTray != 0,
-                            enter = expandVertically(GoogleMessagesMotion.enterSpec(240)) +
-                                fadeIn(GoogleMessagesMotion.fadeEnterSpec(180)),
-                            exit = shrinkVertically(GoogleMessagesMotion.exitSpec(180)) +
-                                fadeOut(GoogleMessagesMotion.fadeExitSpec(130))
+                            enter = expandVertically(GoogleMessagesMotion.enterSpec(155)) +
+                                fadeIn(GoogleMessagesMotion.fadeEnterSpec(105)),
+                            exit = shrinkVertically(GoogleMessagesMotion.exitSpec(110)) +
+                                fadeOut(GoogleMessagesMotion.fadeExitSpec(80))
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Spacer(Modifier.height(10.dp))
                                 AnimatedContent(
                                     targetState = activeInlineTray,
                                     transitionSpec = {
-                                        fadeIn(GoogleMessagesMotion.fadeEnterSpec(160)) togetherWith
-                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(120))
+                                        fadeIn(GoogleMessagesMotion.fadeEnterSpec(95)) togetherWith
+                                            fadeOut(GoogleMessagesMotion.fadeExitSpec(75))
                                     },
                                     label = "inlineTrayMode"
                                 ) { trayMode ->
@@ -2506,7 +2506,7 @@ fun MediaViewerOverlay(
 
         AnimatedVisibility(
             visible = showChrome,
-            enter = fadeIn(GoogleMessagesMotion.fadeEnterSpec(180)),
+            enter = fadeIn(GoogleMessagesMotion.fadeEnterSpec(105)),
             exit = fadeOut(GoogleMessagesMotion.fadeExitSpec(140)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {

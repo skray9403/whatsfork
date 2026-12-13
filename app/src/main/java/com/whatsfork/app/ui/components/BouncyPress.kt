@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
  * instead of deprecated `composed { ... }`, so pressing any chat row, message bubble, or button
  * runs purely on the render layer (`placeWithLayer`) at 120Hz with zero Compose recompositions.
  */
-fun Modifier.bouncyPress(pressedScale: Float = 0.97f): Modifier =
+fun Modifier.bouncyPress(pressedScale: Float = 0.985f): Modifier =
     this then BouncyPressElement(pressedScale = pressedScale)
 
 private data class BouncyPressElement(
@@ -57,8 +57,8 @@ private class BouncyPressNode(
     private var animJob: Job? = null
     private var isPressed = false
 
-    private val pressSpring = spring<Float>(dampingRatio = 0.78f, stiffness = 1400f)
-    private val releaseSpring = spring<Float>(dampingRatio = 0.68f, stiffness = 850f)
+    private val pressSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 2400f)
+    private val releaseSpring = spring<Float>(dampingRatio = 0.88f, stiffness = 1800f)
 
     override fun onPointerEvent(
         pointerEvent: PointerEvent,

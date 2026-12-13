@@ -247,7 +247,7 @@ fun InAppMediaPickerSheet(
 
     val entranceOffset = remember { Animatable(1f) }
     LaunchedEffect(Unit) {
-        entranceOffset.animateTo(0f, animationSpec = GoogleMessagesMotion.enterSpec(340))
+        entranceOffset.animateTo(0f, animationSpec = GoogleMessagesMotion.enterSpec(190))
     }
 
     val cameraFraction by animateFloatAsState(
@@ -585,10 +585,10 @@ fun InAppMediaPickerSheet(
                         // Floating "Next / Attach" Pill when 1+ media items are selected
                         androidx.compose.animation.AnimatedVisibility(
                             visible = selectedItems.isNotEmpty(),
-                            enter = slideInVertically(GoogleMessagesMotion.enterSpec(260)) { it } +
-                                fadeIn(GoogleMessagesMotion.fadeEnterSpec(180)),
-                            exit = slideOutVertically(GoogleMessagesMotion.exitSpec(180)) { it } +
-                                fadeOut(GoogleMessagesMotion.fadeExitSpec(120)),
+                            enter = slideInVertically(GoogleMessagesMotion.enterSpec(175)) { it } +
+                                fadeIn(GoogleMessagesMotion.fadeEnterSpec(110)),
+                            exit = slideOutVertically(GoogleMessagesMotion.exitSpec(120)) { it } +
+                                fadeOut(GoogleMessagesMotion.fadeExitSpec(80)),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .navigationBarsPadding()
